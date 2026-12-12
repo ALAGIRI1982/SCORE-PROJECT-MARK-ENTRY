@@ -128,12 +128,14 @@ def get_or_create_worksheet(spreadsheet, title, headers):
 
 
 def read_sheet_df(spreadsheet, title, default_cols):
+    """Reads all cells as exact strings via get_all_values() to prevent numeric/float mismatches."""
     try:
         ws = spreadsheet.worksheet(title)
-        records = ws.get_all_records()
-        if not records:
+        values = ws.get_all_values()
+        if not values or len(values) < 2:
             return pd.DataFrame(columns=default_cols)
-        df = pd.DataFrame(records)
+        headers = [str(h).strip() for h in values[0]]
+        df = pd.DataFrame(values[1:], columns=headers)
         for col in default_cols:
             if col not in df.columns:
                 df[col] = ""
@@ -162,11 +164,23 @@ def extract_username(email_or_text):
 
 
 def norm_panel(val):
-    """Normalizes '1', '01', 'P1', 'P01', 'PANEL-1', 'Panel 1' -> '1' for reliable matching."""
-    s = re.sub(r"[^A-Z0-9]", "", str(val).upper())
+    """Normalizes '1', '1.0', '01', 'P1', 'P01', 'PANEL-1', 'Panel 1' -> '1'."""
+    s = re.sub(r"\.0+$", "", str(val).strip().upper())
+    s = re.sub(r"[^A-Z0-9]", "", s)
     s = re.sub(r"^PANEL", "", s)
     s = re.sub(r"^P0*", "", s)
     return s.lstrip("0") or "0"
+
+
+IGNORED_PANEL_TOKENS = {
+    "IN",
+    "IN-CHARGE",
+    "INCHARGE",
+    "MEMBERS",
+    "DETAILS",
+    "NO",
+    "NUMBER",
+}
 
 
 def parse_schedule_pdf(pdf_bytes):
@@ -175,7 +189,7 @@ def parse_schedule_pdf(pdf_bytes):
     """
     panels_dict = {}
     students_rows = []
-    current_panel = "P1"
+    current_panel = "1"
     current_incharge_name = ""
     current_incharge_user = ""
     current_venue = ""
@@ -192,8 +206,8 @@ def parse_schedule_pdf(pdf_bytes):
                 pm = panel_pattern.search(line)
                 if pm:
                     cand = pm.group(1).strip().upper()
-                    if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS", "NO", "NUMBER"}:
-                        current_panel = cand if cand.startswith("P") else f"P{cand}"
+                    if cand not in IGNORED_PANEL_TOKENS:
+                        current_panel = norm_panel(cand)
                 em = email_pattern.search(line)
                 if em:
                     current_incharge_user = extract_username(em.group(1))
@@ -217,8 +231,8 @@ def parse_schedule_pdf(pdf_bytes):
                     pm = panel_pattern.search(joined)
                     if pm and not reg_pattern.search(joined):
                         cand = pm.group(1).strip().upper()
-                        if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS", "NO", "NUMBER"}:
-                            current_panel = cand if cand.startswith("P") else f"P{cand}"
+                        if cand not in IGNORED_PANEL_TOKENS:
+                            current_panel = norm_panel(cand)
 
                     em = email_pattern.search(joined)
                     if em:
@@ -241,10 +255,11 @@ def parse_schedule_pdf(pdf_bytes):
                         row_pm = panel_pattern.search(joined)
                         if row_pm:
                             cand = row_pm.group(1).strip().upper()
-                            if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS", "NO", "NUMBER"}:
-                                row_panel = cand if cand.startswith("P") else f"P{cand}"
-                            else:
-                                row_panel = current_panel
+                            row_panel = (
+                                norm_panel(cand)
+                                if cand not in IGNORED_PANEL_TOKENS
+                                else current_panel
+                            )
                         else:
                             row_panel = current_panel
 
