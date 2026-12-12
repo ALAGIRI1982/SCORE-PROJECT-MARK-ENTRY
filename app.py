@@ -95,16 +95,6 @@ st.markdown(
         color: #b91c1c !important;
         font-weight: 700 !important;
     }
-
-    /* Card container */
-    .student-card {
-        background-color: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 16px;
-        margin-bottom: 14px;
-        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
-    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -117,8 +107,6 @@ SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
 ]
-
-TAB_NAMES = ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks"]
 
 
 @st.cache_resource
@@ -163,7 +151,7 @@ def overwrite_sheet_df(spreadsheet, title, df):
 
 
 # ---------------------------------------------------------
-# 3. SCHEDULE PDF & CRITERIA PARSERS
+# 3. NORMALIZATION, SCHEDULE PDF & CRITERIA PARSERS
 # ---------------------------------------------------------
 def extract_username(email_or_text):
     text = str(email_or_text).strip().lower()
@@ -173,11 +161,17 @@ def extract_username(email_or_text):
     return re.sub(r"[^a-z0-9._-]", "", text.split("@")[0])
 
 
+def norm_panel(val):
+    """Normalizes '1', '01', 'P1', 'P01', 'PANEL-1', 'Panel 1' -> '1' for reliable matching."""
+    s = re.sub(r"[^A-Z0-9]", "", str(val).upper())
+    s = re.sub(r"^PANEL", "", s)
+    s = re.sub(r"^P0*", "", s)
+    return s.lstrip("0") or "0"
+
+
 def parse_schedule_pdf(pdf_bytes):
     """
     Parses VIT SCORE Panel Schedule PDF tables/text into Panels and Students DataFrames.
-    Supports standard VIT schedule tables containing Panel No, In-charge Email/Name,
-    Venue/Slot, Reg No, Student Name, Guide, and Project Title.
     """
     panels_dict = {}
     students_rows = []
@@ -198,8 +192,8 @@ def parse_schedule_pdf(pdf_bytes):
                 pm = panel_pattern.search(line)
                 if pm:
                     cand = pm.group(1).strip().upper()
-                    if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS"}:
-                        current_panel = cand
+                    if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS", "NO", "NUMBER"}:
+                        current_panel = cand if cand.startswith("P") else f"P{cand}"
                 em = email_pattern.search(line)
                 if em:
                     current_incharge_user = extract_username(em.group(1))
@@ -211,6 +205,8 @@ def parse_schedule_pdf(pdf_bytes):
                             "Venue": current_venue,
                             "Slot": current_slot,
                         }
+                    elif not panels_dict[current_panel]["Incharge_Username"]:
+                        panels_dict[current_panel]["Incharge_Username"] = current_incharge_user
 
             tables = page.extract_tables() or []
             for table in tables:
@@ -218,12 +214,11 @@ def parse_schedule_pdf(pdf_bytes):
                     cells = [re.sub(r"\s+", " ", str(c or "")).strip() for c in row]
                     joined = " | ".join(cells)
 
-                    # Detect panel header row inside table
                     pm = panel_pattern.search(joined)
                     if pm and not reg_pattern.search(joined):
                         cand = pm.group(1).strip().upper()
-                        if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS"}:
-                            current_panel = cand
+                        if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS", "NO", "NUMBER"}:
+                            current_panel = cand if cand.startswith("P") else f"P{cand}"
 
                     em = email_pattern.search(joined)
                     if em:
@@ -240,14 +235,17 @@ def parse_schedule_pdf(pdf_bytes):
                     elif current_incharge_user and not panels_dict[current_panel]["Incharge_Username"]:
                         panels_dict[current_panel]["Incharge_Username"] = current_incharge_user
 
-                    # Detect student row by VIT Register Number (e.g., 22MCA0123 / 21MIS0045)
                     rm = reg_pattern.search(joined)
                     if rm:
                         reg_no = rm.group(1).upper()
-                        # Check if a specific panel number appears in this row
                         row_pm = panel_pattern.search(joined)
-                        row_panel = row_pm.group(1).strip().upper() if row_pm else current_panel
-                        if row_panel in {"IN", "INCHARGE", "MEMBERS", "DETAILS"}:
+                        if row_pm:
+                            cand = row_pm.group(1).strip().upper()
+                            if cand not in {"IN", "INCHARGE", "MEMBERS", "DETAILS", "NO", "NUMBER"}:
+                                row_panel = cand if cand.startswith("P") else f"P{cand}"
+                            else:
+                                row_panel = current_panel
+                        else:
                             row_panel = current_panel
 
                         if row_panel not in panels_dict:
@@ -378,11 +376,11 @@ with tab_panel:
                 ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
             )
 
-            panels_df["Panel_No_Clean"] = panels_df["Panel_No"].astype(str).str.strip().str.upper()
+            panels_df["Panel_Norm"] = panels_df["Panel_No"].apply(norm_panel)
             panels_df["User_Clean"] = panels_df["Incharge_Username"].apply(extract_username)
 
             matched_panel = panels_df[
-                (panels_df["Panel_No_Clean"].isin([active_panel, f"P{active_panel}", active_panel.lstrip("P")]))
+                (panels_df["Panel_Norm"] == norm_panel(active_panel))
                 & (panels_df["User_Clean"] == active_user)
             ]
 
@@ -392,6 +390,7 @@ with tab_panel:
                 )
             else:
                 official_panel_no = str(matched_panel.iloc[0]["Panel_No"]).strip().upper()
+                official_panel_norm = norm_panel(official_panel_no)
                 incharge_name = str(matched_panel.iloc[0]["Incharge_Name"]).strip()
                 st.success(
                     f"Authenticated: Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}**"
@@ -399,7 +398,7 @@ with tab_panel:
 
                 is_locked = (
                     not submitted_df.empty
-                    and (submitted_df["Panel_No"].astype(str).str.upper() == official_panel_no).any()
+                    and (submitted_df["Panel_No"].apply(norm_panel) == official_panel_norm).any()
                 )
                 if is_locked:
                     st.warning(
@@ -407,7 +406,7 @@ with tab_panel:
                     )
 
                 panel_students = students_df[
-                    students_df["Panel_No"].astype(str).str.strip().str.upper() == official_panel_no
+                    students_df["Panel_No"].apply(norm_panel) == official_panel_norm
                 ].copy()
 
                 if panel_students.empty:
@@ -433,7 +432,9 @@ with tab_panel:
                     marks_df = read_sheet_df(ss, "Marks_Store", base_cols)
 
                     st.markdown("### Student Evaluation Entry")
-                    st.caption("Enter numeric marks per criterion, or mark a student Absent (AB). Save each student individually, then click Final Submit at the bottom.")
+                    st.caption(
+                        "Enter numeric marks per criterion, or mark a student Absent (AB). Save each student individually, then click Final Submit at the bottom."
+                    )
 
                     saved_count = 0
                     for idx, stu in panel_students.iterrows():
@@ -641,9 +642,9 @@ with tab_admin:
             )
             marks_df = read_sheet_df(ss, "Marks_Store", ["Panel_No", "Reg_No", "Student_Name", "Total_Marks"])
 
-            submitted_panels = set(submitted_df["Panel_No"].astype(str).str.upper().tolist())
+            submitted_norms = set(submitted_df["Panel_No"].apply(norm_panel).tolist())
             pending_df = panels_df[
-                ~panels_df["Panel_No"].astype(str).str.upper().isin(submitted_panels)
+                ~panels_df["Panel_No"].apply(norm_panel).isin(submitted_norms)
             ]
 
             e_col1, e_col2, e_col3 = st.columns(3)
@@ -654,7 +655,7 @@ with tab_admin:
                     submitted_df.to_excel(writer, index=False, sheet_name="Submitted_Panels")
                     pending_df.to_excel(writer, index=False, sheet_name="Pending_Panels")
                 st.download_button(
-                    label=f"📥 Export Master Marks ({len(submitted_panels)} Submitted)",
+                    label=f"📥 Export Master Marks ({len(submitted_norms)} Submitted)",
                     data=excel_buf.getvalue(),
                     file_name=f"VIT_SCORE_Master_Marks_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -679,24 +680,24 @@ with tab_admin:
                 st.markdown("#### Panel Submission Overview")
                 overview = panels_df[["Panel_No", "Incharge_Name", "Incharge_Username"]].copy()
                 overview["Submission_Status"] = overview["Panel_No"].apply(
-                    lambda p: "✅ SUBMITTED" if str(p).upper() in submitted_panels else "⏳ PENDING"
+                    lambda p: "✅ SUBMITTED" if norm_panel(p) in submitted_norms else "⏳ PENDING"
                 )
                 st.dataframe(overview, use_container_width=True, hide_index=True)
 
-            # Optional unlock tool for Admin
-            if submitted_panels:
+            if submitted_norms:
                 st.markdown("#### Unlock a Submitted Panel")
+                submitted_labels = sorted(submitted_df["Panel_No"].astype(str).str.upper().unique().tolist())
                 u_p1, u_p2 = st.columns([3, 1])
                 with u_p1:
                     panel_to_unlock = st.selectbox(
-                        "Select Submitted Panel to Re-open", sorted(list(submitted_panels))
+                        "Select Submitted Panel to Re-open", submitted_labels
                     )
                 with u_p2:
                     st.write("")
                     st.write("")
                     if st.button("🔓 Unlock Panel"):
                         remaining = submitted_df[
-                            submitted_df["Panel_No"].astype(str).str.upper() != panel_to_unlock
+                            submitted_df["Panel_No"].apply(norm_panel) != norm_panel(panel_to_unlock)
                         ]
                         overwrite_sheet_df(ss, "Submitted_Marks", remaining)
                         st.success(f"Panel {panel_to_unlock} unlocked.")
