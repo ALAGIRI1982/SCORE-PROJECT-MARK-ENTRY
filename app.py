@@ -1,7 +1,19 @@
+"""VIT SCORE Project Review Evaluation Portal.
+
+Required Streamlit secrets:
+[gcp_service_account]  # standard Google service-account JSON fields
+...
+GOOGLE_SHEET_ID = "your_google_sheet_id"
+ADMIN_USER = "your_admin_username"
+ADMIN_PASS = "use-a-long-unique-password"
+
+Share the Google Sheet with the service-account email as Editor.
+"""
 import io
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
+import hashlib
 import pandas as pd
 import pdfplumber
 import streamlit as st
@@ -192,6 +204,10 @@ st.markdown(
     button[kind="primary"]:hover {
         background: linear-gradient(90deg, #991b1b 0%, #b91c1c 100%) !important;
     }
+    /* Dashboard metrics and readable tables */
+    [data-testid="stMetric"] { background: #ffffff; border: 1px solid #ddd6fe; padding: 12px; border-radius: 12px; }
+    [data-testid="stDataFrame"] { border: 1px solid #ddd6fe; border-radius: 10px; }
+    div.stButton > button { min-height: 42px; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -273,16 +289,67 @@ def read_live_sheet(title, default_cols):
 
 
 def overwrite_sheet_df(spreadsheet, title, df):
+    """Replace a master/configuration tab. Never use this for individual mark saves."""
     headers = list(df.columns)
     ws = get_or_create_worksheet(spreadsheet, title, headers)
-
     def _op():
         ws.clear()
         rows = [headers] + df.fillna("").astype(str).values.tolist()
         ws.update(values=rows, range_name="A1", value_input_option="RAW")
-
     run_with_retry(_op)
     st.cache_data.clear()
+
+
+def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
+    """Update one matching row or append one row; avoids whole-tab clear/rewrite."""
+    ws = get_or_create_worksheet(spreadsheet, title, headers)
+    def _op():
+        values = ws.get_all_values()
+        if not values:
+            ws.append_row(headers, value_input_option="RAW")
+            values = [headers]
+        current_headers = [str(x).strip() for x in values[0]]
+        if key_column not in current_headers:
+            raise ValueError(f"Missing key column {key_column} in {title}.")
+        key_idx = current_headers.index(key_column)
+        matches = [row_num for row_num, row in enumerate(values[1:], start=2)
+                   if len(row) > key_idx and str(row[key_idx]).strip() == str(key_value).strip()]
+        row_values = [str(record.get(h, "")) for h in current_headers]
+        if matches:
+            # Update first row and remove any legacy duplicates for this key.
+            ws.update(values=[row_values], range_name=f"A{matches[0]}", value_input_option="RAW")
+            for row_num in reversed(matches[1:]):
+                ws.delete_rows(row_num)
+        else:
+            ws.append_row(row_values, value_input_option="RAW")
+    run_with_retry(_op)
+    st.cache_data.clear()
+
+
+def append_audit(spreadsheet, action, actor, panel="", reg_no="", details=""):
+    headers = ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"]
+    ws = get_or_create_worksheet(spreadsheet, "Audit_Log", headers)
+    run_with_retry(lambda: ws.append_row([
+        datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, actor, panel, reg_no, details
+    ], value_input_option="RAW"))
+
+
+def make_backup_workbook(spreadsheet):
+    """Return an in-memory Excel backup of all operational tabs."""
+    names = ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks", "Audit_Log"]
+    out = io.BytesIO()
+    with pd.ExcelWriter(out, engine="openpyxl") as writer:
+        for name in names:
+            try:
+                vals = spreadsheet.worksheet(name).get_all_values()
+                if vals:
+                    pd.DataFrame(vals[1:], columns=vals[0]).to_excel(writer, index=False, sheet_name=name[:31])
+                else:
+                    pd.DataFrame().to_excel(writer, index=False, sheet_name=name[:31])
+            except WorksheetNotFound:
+                pd.DataFrame().to_excel(writer, index=False, sheet_name=name[:31])
+    out.seek(0)
+    return out.getvalue()
 
 
 # ---------------------------------------------------------
@@ -504,13 +571,28 @@ with tab_panel:
         load_panel_btn = st.button("🚀 Load Panel", type="primary", use_container_width=True)
 
     if load_panel_btn:
-        st.session_state["active_panel"] = panel_input
-        st.session_state["active_user"] = extract_username(user_input)
+        if not panel_input or not user_input:
+            st.error("Enter both Panel Number and VIT username.")
+        elif "@" in user_input and not user_input.lower().endswith("@vit.ac.in"):
+            st.error("Use your official @vit.ac.in email address or its username.")
+        else:
+            st.session_state["active_panel"] = panel_input
+            st.session_state["active_user"] = extract_username(user_input)
+            st.session_state["panel_login_at"] = time.time()
+
+    if st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
+        st.session_state.pop("active_panel", None)
+        st.session_state.pop("active_user", None)
+        st.warning("Panel session expired after 30 minutes. Please load your panel again.")
 
     active_panel = st.session_state.get("active_panel", "")
     active_user = st.session_state.get("active_user", "")
-
     if active_panel and active_user:
+        if st.button("🚪 Logout from Panel", key="panel_logout"):
+            st.session_state.pop("active_panel", None)
+            st.session_state.pop("active_user", None)
+            st.session_state.pop("panel_login_at", None)
+            st.rerun()
         try:
             ss = get_spreadsheet()
             panels_df = read_static_sheet(
@@ -604,9 +686,12 @@ with tab_panel:
                         stu_name = str(stu["Student_Name"]).strip()
                         proj_title = str(stu["Project_Title"]).strip()
 
-                        existing = marks_df[marks_df["Reg_No"].astype(str).str.strip() == reg_no]
+                        existing = marks_df[
+                            (marks_df["Reg_No"].astype(str).str.strip() == reg_no)
+                            & (marks_df["Panel_No"].apply(norm_panel) == official_panel_no)
+                        ]
                         prev_row = existing.iloc[0].to_dict() if not existing.empty else {}
-                        if prev_row:
+                        if prev_row and str(prev_row.get("Status", "")).upper() in {"AB", "PRESENT"}:
                             saved_count += 1
 
                         with st.expander(
@@ -665,27 +750,36 @@ with tab_panel:
 
                             if not is_locked:
                                 if st.button(f"💾 Save Marks for {reg_no}", key=f"save_{reg_no}"):
-                                    fresh_marks = _fetch_sheet_raw("Marks_Store", list(base_cols))
-                                    fresh_marks = fresh_marks[
-                                        fresh_marks["Reg_No"].astype(str).str.strip() != reg_no
-                                    ]
-                                    new_record = {
-                                        "Panel_No": official_panel_no,
-                                        "Reg_No": reg_no,
-                                        "Student_Name": stu_name,
-                                        "Status": "AB" if is_absent else "PRESENT",
-                                        **entered_scores,
-                                        "Total_Marks": "AB" if is_absent else round(total_val, 2),
-                                        "Remarks": remarks,
-                                        "Updated_By": active_user,
-                                        "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                    }
-                                    updated_df = pd.concat(
-                                        [fresh_marks, pd.DataFrame([new_record])], ignore_index=True
-                                    )
-                                    overwrite_sheet_df(ss, "Marks_Store", updated_df)
-                                    st.success(f"Saved marks for {reg_no} ({stu_name}).")
-                                    st.rerun()
+                                    invalid = []
+                                    if not is_absent:
+                                        for crow in crit_records:
+                                            cname_check = f"{crow['Criterion_Name']} (Max {crow['Max_Marks']})"
+                                            score = entered_scores.get(cname_check)
+                                            try:
+                                                score_num = float(score)
+                                                if score_num < 0 or score_num > float(crow["Max_Marks"]):
+                                                    invalid.append(cname_check)
+                                            except (TypeError, ValueError):
+                                                invalid.append(cname_check)
+                                    if invalid:
+                                        st.error("Invalid marks detected. Check: " + ", ".join(invalid))
+                                    else:
+                                        new_record = {
+                                            "Panel_No": official_panel_no,
+                                            "Reg_No": reg_no,
+                                            "Student_Name": stu_name,
+                                            "Status": "AB" if is_absent else "PRESENT",
+                                            **entered_scores,
+                                            "Total_Marks": "AB" if is_absent else round(total_val, 2),
+                                            "Remarks": remarks,
+                                            "Updated_By": active_user,
+                                            "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                        }
+                                        upsert_record(ss, "Marks_Store", list(base_cols), "Reg_No", reg_no, new_record)
+                                        append_audit(ss, "MARKS_SAVED", active_user, official_panel_no, reg_no,
+                                                     f"Status={new_record['Status']}; Total={new_record['Total_Marks']}")
+                                        st.success(f"Saved marks for {reg_no} ({stu_name}).")
+                                        st.rerun()
 
                     st.markdown(
                         f'<div class="progress-banner">📊 Evaluation Progress: {saved_count} / {len(panel_students)} students saved for Panel {official_panel_no}</div>',
@@ -698,25 +792,19 @@ with tab_panel:
                             type="primary",
                             disabled=(saved_count < len(panel_students)),
                         ):
-                            fresh_sub = _fetch_sheet_raw(
-                                "Submitted_Marks",
-                                ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
-                            )
-                            new_sub = pd.DataFrame(
-                                [
-                                    {
-                                        "Panel_No": official_panel_no,
-                                        "Submitted_By": active_user,
-                                        "Submitted_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                        "Status": "SUBMITTED",
-                                    }
-                                ]
-                            )
-                            overwrite_sheet_df(
-                                ss,
-                                "Submitted_Marks",
-                                pd.concat([fresh_sub, new_sub], ignore_index=True),
-                            )
+                            fresh_sub = _fetch_sheet_raw("Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"])
+                            if not fresh_sub.empty and (fresh_sub["Panel_No"].apply(norm_panel) == official_panel_no).any():
+                                st.error("This panel has already been submitted. Refresh the page.")
+                                st.stop()
+                            submit_record = {
+                                "Panel_No": official_panel_no,
+                                "Submitted_By": active_user,
+                                "Submitted_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                "Status": "SUBMITTED",
+                            }
+                            upsert_record(ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
+                                          "Panel_No", official_panel_no, submit_record)
+                            append_audit(ss, "PANEL_SUBMITTED", active_user, official_panel_no, "", "Final submission")
                             st.success(
                                 f"Panel {official_panel_no} marks locked and submitted to Admin!"
                             )
@@ -733,6 +821,16 @@ with tab_admin:
         unsafe_allow_html=True,
     )
 
+    if st.session_state.get("admin_logged_in") and time.time() - st.session_state.get("admin_login_at", time.time()) > 3600:
+        st.session_state["admin_logged_in"] = False
+        st.warning("Administrator session expired after 60 minutes. Please log in again.")
+
+    if st.session_state.get("admin_logged_in", False):
+        if st.button("🚪 Admin Logout", key="admin_logout"):
+            st.session_state["admin_logged_in"] = False
+            st.session_state.pop("admin_login_at", None)
+            st.rerun()
+
     if not st.session_state.get("admin_logged_in", False):
         a_col1, a_col2, a_col3 = st.columns([2, 2, 1])
         with a_col1:
@@ -743,14 +841,24 @@ with tab_admin:
             st.write("")
             st.write("")
             if st.button("🔓 Login", type="primary", use_container_width=True):
-                if (
-                    admin_u == st.secrets.get("ADMIN_USER", "admin")
-                    and admin_p == st.secrets.get("ADMIN_PASS", "score2026")
-                ):
-                    st.session_state["admin_logged_in"] = True
-                    st.rerun()
+                attempts = st.session_state.get("admin_login_attempts", 0)
+                if attempts >= 5 and time.time() - st.session_state.get("admin_lock_time", time.time()) < 300:
+                    st.error("Too many failed attempts. Try again after five minutes.")
                 else:
-                    st.error("Invalid Admin credentials.")
+                    configured_user = st.secrets.get("ADMIN_USER", "")
+                    configured_pass = st.secrets.get("ADMIN_PASS", "")
+                    if not configured_user or not configured_pass:
+                        st.error("Admin credentials are not configured in Streamlit secrets. Set ADMIN_USER and ADMIN_PASS.")
+                    elif admin_u == configured_user and hashlib.sha256(admin_p.encode()).digest() == hashlib.sha256(configured_pass.encode()).digest():
+                        st.session_state["admin_logged_in"] = True
+                        st.session_state["admin_login_at"] = time.time()
+                        st.session_state["admin_login_attempts"] = 0
+                        st.rerun()
+                    else:
+                        st.session_state["admin_login_attempts"] = attempts + 1
+                        if attempts + 1 >= 5:
+                            st.session_state["admin_lock_time"] = time.time()
+                        st.error("Invalid administrator credentials.")
     else:
         try:
             ss = get_spreadsheet()
@@ -778,16 +886,35 @@ with tab_admin:
                 )
 
             if reset_btn:
-                with st.spinner("Clearing all Google Sheet tabs..."):
-                    for tname in ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks"]:
-                        try:
-                            ws = ss.worksheet(tname)
-                            run_with_retry(ws.clear)
-                        except WorksheetNotFound:
-                            pass
-                    st.cache_data.clear()
-                st.success("All tabs cleared! Upload your Schedule PDF and Criteria file above.")
-                st.rerun()
+                st.session_state["reset_confirmation_required"] = True
+                st.session_state["reset_backup_bytes"] = make_backup_workbook(ss)
+
+            if st.session_state.get("reset_confirmation_required"):
+                st.error("DANGER: This permanently clears all evaluation data and configuration tabs.")
+                st.download_button("⬇️ Download complete backup before reset",
+                                   data=st.session_state.get("reset_backup_bytes", b""),
+                                   file_name=f"VIT_SCORE_Backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                confirm_reset = st.checkbox("I have downloaded the backup and understand that all listed tabs will be cleared.", key="confirm_full_reset")
+                c_yes, c_no = st.columns(2)
+                with c_yes:
+                    if st.button("⚠️ Confirm permanent reset", type="primary", disabled=not confirm_reset):
+                        for tname in ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks", "Audit_Log"]:
+                            try:
+                                run_with_retry(ss.worksheet(tname).clear)
+                            except WorksheetNotFound:
+                                pass
+                        st.cache_data.clear()
+                        st.session_state.pop("reset_confirmation_required", None)
+                        st.session_state.pop("reset_backup_bytes", None)
+                        st.session_state.pop("confirm_full_reset", None)
+                        st.success("All selected tabs cleared after backup confirmation.")
+                        st.rerun()
+                with c_no:
+                    if st.button("Cancel reset"):
+                        st.session_state.pop("reset_confirmation_required", None)
+                        st.session_state.pop("reset_backup_bytes", None)
+                        st.rerun()
 
             if save_btn:
                 if pdf_file is None or crit_file is None:
@@ -796,6 +923,15 @@ with tab_admin:
                     with st.spinner("Parsing files and overwriting Google Sheets..."):
                         panels_df, students_df = parse_schedule_pdf(pdf_file.read())
                         criteria_df = parse_criteria_file(crit_file)
+                        if panels_df.empty or students_df.empty or criteria_df.empty:
+                            st.error("Upload cancelled: the PDF or criteria file produced no usable records. Check the source files.")
+                            st.stop()
+                        if students_df["Reg_No"].astype(str).str.strip().duplicated().any():
+                            st.error("Upload cancelled: duplicate Register Numbers were detected in the parsed student list.")
+                            st.stop()
+                        if criteria_df["Criterion_Name"].astype(str).str.strip().duplicated().any():
+                            st.error("Upload cancelled: evaluation criterion names must be unique.")
+                            st.stop()
 
                         overwrite_sheet_df(ss, "Panels", panels_df)
                         overwrite_sheet_df(ss, "Students", students_df)
@@ -822,6 +958,8 @@ with tab_admin:
                             "Submitted_Marks",
                             ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
                         )
+                        append_audit(ss, "MASTER_DATA_UPLOADED", admin_u, "", "",
+                                     f"Panels={len(panels_df)}, Students={len(students_df)}, Criteria={len(criteria_df)}")
 
                     st.success(
                         f"Saved {len(panels_df)} Panels, {len(students_df)} Students, and {len(criteria_df)} Criteria to Google Sheets!"
@@ -846,6 +984,17 @@ with tab_admin:
             pending_df = panels_df[
                 ~panels_df["Panel_No"].apply(norm_panel).isin(submitted_norms)
             ]
+
+            students_master = read_static_sheet("Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name"))
+            total_students = len(students_master)
+            evaluated_students = len(marks_df[marks_df.get("Status", pd.Series(dtype=str)).astype(str).str.upper().isin(["PRESENT", "AB"])]) if not marks_df.empty and "Status" in marks_df.columns else 0
+            submitted_count = len(submitted_norms)
+            pending_count = max(0, len(panels_df) - submitted_count)
+            d1, d2, d3, d4 = st.columns(4)
+            d1.metric("Total Panels", len(panels_df))
+            d2.metric("Submitted Panels", submitted_count)
+            d3.metric("Pending Panels", pending_count)
+            d4.metric("Students with Saved Marks", f"{evaluated_students} / {total_students}")
 
             e_col1, e_col2, e_col3 = st.columns(3)
             with e_col1:
@@ -885,6 +1034,22 @@ with tab_admin:
                     lambda p: "✅ SUBMITTED" if norm_panel(p) in submitted_norms else "⏳ PENDING"
                 )
                 st.dataframe(overview, use_container_width=True, hide_index=True)
+                search_student = st.text_input("Search student by Register Number or Name", key="admin_student_search")
+                if search_student.strip():
+                    student_results = marks_df[marks_df.apply(
+                        lambda row: search_student.lower() in " ".join(str(v).lower() for v in row.values), axis=1
+                    )]
+                    st.dataframe(student_results, use_container_width=True, hide_index=True)
+
+            try:
+                audit_df = _fetch_sheet_raw("Audit_Log", ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"])
+                if not audit_df.empty:
+                    with st.expander("🧾 View Audit Log"):
+                        st.dataframe(audit_df.tail(200).iloc[::-1], use_container_width=True, hide_index=True)
+                        st.download_button("Download Audit Log CSV", audit_df.to_csv(index=False).encode("utf-8"),
+                                           file_name="VIT_SCORE_Audit_Log.csv", mime="text/csv")
+            except Exception as audit_error:
+                st.warning(f"Audit log unavailable: {audit_error}")
 
             if submitted_norms:
                 st.markdown("#### Unlock a Submitted Panel")
@@ -900,10 +1065,16 @@ with tab_admin:
                     st.write("")
                     st.write("")
                     if st.button("🔓 Unlock Panel"):
-                        remaining = submitted_df[
-                            submitted_df["Panel_No"].apply(norm_panel) != norm_panel(panel_to_unlock)
-                        ]
-                        overwrite_sheet_df(ss, "Submitted_Marks", remaining)
+                        sub_ws = get_or_create_worksheet(ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"])
+                        values = sub_ws.get_all_values()
+                        if values:
+                            pidx = values[0].index("Panel_No")
+                            delete_rows = [i + 1 for i, row in enumerate(values[1:], start=1)
+                                           if len(row) > pidx and norm_panel(row[pidx]) == norm_panel(panel_to_unlock)]
+                            for row_num in reversed(delete_rows):
+                                sub_ws.delete_rows(row_num)
+                        append_audit(ss, "PANEL_UNLOCKED", admin_u, norm_panel(panel_to_unlock), "", "Admin reopened panel")
+                        st.cache_data.clear()
                         st.success(f"Panel {panel_to_unlock} unlocked.")
                         st.rerun()
 
