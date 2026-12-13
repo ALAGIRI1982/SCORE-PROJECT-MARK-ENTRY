@@ -10,7 +10,7 @@ from gspread.exceptions import APIError, WorksheetNotFound
 from google.oauth2.service_account import Credentials
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & FORCED LIGHT-MODE HIGH-CONTRAST CSS
+# 1. PAGE CONFIG & VIBRANT COLORFUL HIGH-CONTRAST CSS
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="VIT SCORE — Project Review Evaluation Portal",
@@ -22,73 +22,175 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    /* Clean soft-tinted light background regardless of OS/Browser Dark Mode */
     .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
-        background-color: #f8fafc !important;
+        background: linear-gradient(180deg, #f3f0ff 0%, #f8fafc 28%, #f1f5f9 100%) !important;
         color: #0f172a !important;
     }
 
+    /* High-contrast readable dark slate typography */
     label, p, span, div, h1, h2, h3, h4,
     [data-testid="stWidgetLabel"] p,
-    [data-testid="stMarkdownContainer"] p,
-    button[data-baseweb="tab"] p {
+    [data-testid="stMarkdownContainer"] p {
         color: #0f172a !important;
     }
 
+    /* Vibrant VIT SCORE Hero Banner */
     .banner-box {
-        background: linear-gradient(90deg, #581c87 0%, #7e22ce 100%);
-        padding: 18px 24px;
-        border-radius: 12px;
-        margin-bottom: 18px;
-        box-shadow: 0 4px 12px rgba(88, 28, 135, 0.15);
+        background: linear-gradient(120deg, #3b0764 0%, #6d28d9 52%, #1d4ed8 100%);
+        padding: 22px 28px;
+        border-radius: 14px;
+        margin-bottom: 20px;
+        border-bottom: 4px solid #f59e0b;
+        box-shadow: 0 8px 20px rgba(76, 29, 149, 0.22);
     }
-    .banner-box h2, .banner-box p, .banner-box span, .banner-box div {
+    .banner-box h2 {
         color: #ffffff !important;
-        margin: 0;
-        font-weight: 700;
-        letter-spacing: 0.4px;
+        margin: 0 0 4px 0 !important;
+        font-size: 1.65rem !important;
+        font-weight: 800 !important;
+        letter-spacing: 0.5px;
+    }
+    .banner-box p {
+        color: #fde68a !important;
+        margin: 0 !important;
+        font-size: 0.95rem !important;
+        font-weight: 600 !important;
     }
 
+    /* Section Header Accent Cards */
+    .section-card {
+        background: #ffffff;
+        border-left: 5px solid #6d28d9;
+        padding: 12px 18px;
+        border-radius: 10px;
+        margin: 8px 0 14px 0;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    }
+    .section-card h3 {
+        margin: 0 !important;
+        color: #4c1d95 !important;
+        font-size: 1.15rem !important;
+        font-weight: 700 !important;
+    }
+
+    /* Total Score Pill */
+    .score-pill {
+        display: inline-block;
+        background: linear-gradient(90deg, #ecfdf5 0%, #d1fae5 100%);
+        border: 1.5px solid #10b981;
+        color: #065f46 !important;
+        padding: 6px 14px;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 0.95rem;
+        margin: 4px 0 10px 0;
+    }
+    .score-pill span {
+        color: #065f46 !important;
+    }
+
+    /* Progress Bar Card */
+    .progress-banner {
+        background: linear-gradient(90deg, #eff6ff 0%, #e0e7ff 100%);
+        border: 1.5px solid #6366f1;
+        border-radius: 10px;
+        padding: 12px 18px;
+        margin: 12px 0;
+        font-weight: 700;
+        color: #1e1b4b !important;
+    }
+
+    /* Navigation Tabs */
+    [data-baseweb="tab-list"] {
+        background-color: #ffffff !important;
+        padding: 6px 10px;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+        gap: 8px;
+    }
+    button[data-baseweb="tab"] {
+        border-radius: 8px !important;
+        padding: 8px 16px !important;
+    }
+    button[data-baseweb="tab"] p {
+        color: #334155 !important;
+        font-weight: 600 !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] {
+        background: linear-gradient(90deg, #ede9fe 0%, #dbeafe 100%) !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] p {
+        color: #4c1d95 !important;
+        font-weight: 800 !important;
+    }
+
+    /* Inputs & Number Boxes */
     input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] div {
         background-color: #ffffff !important;
         color: #0f172a !important;
+        border-color: #cbd5e1 !important;
+    }
+    [data-baseweb="input"]:focus-within {
+        border-color: #6d28d9 !important;
+        box-shadow: 0 0 0 2px rgba(109, 40, 217, 0.2) !important;
     }
 
-    [data-testid="stFileUploaderDropzone"] {
+    /* Student Expanders */
+    [data-testid="stExpander"] {
         background-color: #ffffff !important;
-        border: 1.5px dashed #94a3b8 !important;
-        border-radius: 10px !important;
+        border: 1.5px solid #ddd6fe !important;
+        border-radius: 12px !important;
+        box-shadow: 0 2px 8px rgba(109, 40, 217, 0.06) !important;
+        margin-bottom: 10px !important;
     }
+    [data-testid="stExpander"] summary {
+        background: linear-gradient(90deg, #faf5ff 0%, #f8fafc 100%) !important;
+        border-radius: 10px !important;
+        font-weight: 700 !important;
+    }
+
+    /* File Uploader Dropzone */
+    [data-testid="stFileUploaderDropzone"] {
+        background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%) !important;
+        border: 2px dashed #8b5cf6 !important;
+        border-radius: 12px !important;
+    }
+
+    /* Secondary Buttons (Save Student, Refresh, Downloads) */
     [data-testid="stFileUploaderDropzone"] button,
-    button[kind="secondary"] {
-        background-color: #ffffff !important;
-        color: #0f172a !important;
-        border: 1.5px solid #cbd5e1 !important;
+    button[kind="secondary"],
+    [data-testid="stDownloadButton"] button {
+        background: linear-gradient(90deg, #eff6ff 0%, #e0e7ff 100%) !important;
+        color: #1e3a8a !important;
+        border: 1.5px solid #93c5fd !important;
         border-radius: 8px !important;
-        font-weight: 600 !important;
+        font-weight: 700 !important;
+    }
+    [data-testid="stDownloadButton"] button p,
+    button[kind="secondary"] p {
+        color: #1e3a8a !important;
     }
     button[kind="secondary"]:hover,
-    [data-testid="stFileUploaderDropzone"] button:hover {
-        background-color: #f1f5f9 !important;
-        border-color: #64748b !important;
+    [data-testid="stDownloadButton"] button:hover {
+        background: linear-gradient(90deg, #dbeafe 0%, #c7d2fe 100%) !important;
+        border-color: #3b82f6 !important;
     }
 
+    /* Primary Action Buttons (Load Panel, Final Submit, Parse & Save) */
     button[kind="primary"] {
-        background-color: #b91c1c !important;
+        background: linear-gradient(90deg, #b91c1c 0%, #dc2626 100%) !important;
         color: #ffffff !important;
         border: none !important;
         border-radius: 8px !important;
-        font-weight: 600 !important;
+        font-weight: 700 !important;
+        box-shadow: 0 4px 10px rgba(185, 28, 28, 0.25) !important;
     }
     button[kind="primary"] p, button[kind="primary"] span, button[kind="primary"] div {
         color: #ffffff !important;
     }
     button[kind="primary"]:hover {
-        background-color: #991b1b !important;
-    }
-
-    button[data-baseweb="tab"][aria-selected="true"] p {
-        color: #b91c1c !important;
-        font-weight: 700 !important;
+        background: linear-gradient(90deg, #991b1b 0%, #b91c1c 100%) !important;
     }
     </style>
     """,
@@ -371,6 +473,7 @@ st.markdown(
     """
     <div class="banner-box">
         <h2>🎓 VIT SCORE — PROJECT REVIEW EVALUATION PORTAL</h2>
+        <p>School of Computer Science and Engineering &amp; Information Systems • Automated Panel Mark Submission</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -384,7 +487,10 @@ tab_panel, tab_admin = st.tabs(
 # 5. TAB 1: PANEL IN-CHARGE MARK ENTRY
 # ---------------------------------------------------------
 with tab_panel:
-    st.subheader("Panel In-charge Authentication")
+    st.markdown(
+        '<div class="section-card"><h3>🔑 Panel In-charge Authentication</h3></div>',
+        unsafe_allow_html=True,
+    )
     col1, col2, col3 = st.columns([2, 2, 1])
     with col1:
         panel_input = st.text_input("Panel Number (e.g., P1 or 1)", key="panel_no_input").strip().upper()
@@ -395,7 +501,7 @@ with tab_panel:
     with col3:
         st.write("")
         st.write("")
-        load_panel_btn = st.button("Load Panel", type="primary", use_container_width=True)
+        load_panel_btn = st.button("🚀 Load Panel", type="primary", use_container_width=True)
 
     if load_panel_btn:
         st.session_state["active_panel"] = panel_input
@@ -440,7 +546,7 @@ with tab_panel:
                 official_panel_no = norm_panel(matched_panel.iloc[0]["Panel_No"])
                 incharge_name = str(matched_panel.iloc[0]["Incharge_Name"]).strip()
                 st.success(
-                    f"Authenticated: Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}**"
+                    f"✅ Authenticated: Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}**"
                 )
 
                 is_locked = (
@@ -480,12 +586,19 @@ with tab_panel:
                     )
                     marks_df = read_live_sheet("Marks_Store", base_cols)
 
-                    st.markdown("### Student Evaluation Entry")
+                    st.markdown(
+                        '<div class="section-card"><h3>📝 Student Evaluation Entry</h3></div>',
+                        unsafe_allow_html=True,
+                    )
                     st.caption(
-                        "Enter numeric marks per criterion, or mark a student Absent (AB). Save each student individually, then click Final Submit at the bottom."
+                        "Enter numeric marks per criterion (Tab moves left-to-right across A → B → C → D → E), or mark a student Absent (AB). Save each student individually, then click Final Submit at the bottom."
                     )
 
                     saved_count = 0
+                    crit_records = criteria_df.to_dict("records")
+                    num_cols = min(4, max(1, len(crit_records)))
+                    max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
+
                     for idx, stu in panel_students.iterrows():
                         reg_no = str(stu["Reg_No"]).strip()
                         stu_name = str(stu["Student_Name"]).strip()
@@ -509,28 +622,33 @@ with tab_panel:
 
                             entered_scores = {}
                             total_val = 0.0
-                            cols = st.columns(min(4, max(1, len(criteria_df))))
-                            for c_idx, crow in criteria_df.iterrows():
-                                cname = f"{crow['Criterion_Name']} (Max {crow['Max_Marks']})"
-                                max_m = float(crow["Max_Marks"])
-                                try:
-                                    default_m = float(prev_row.get(cname, 0.0))
-                                except Exception:
-                                    default_m = 0.0
 
-                                with cols[c_idx % len(cols)]:
-                                    val = st.number_input(
-                                        cname,
-                                        min_value=0.0,
-                                        max_value=max_m,
-                                        value=min(default_m, max_m),
-                                        step=0.5,
-                                        key=f"m_{reg_no}_{c_idx}",
-                                        disabled=is_locked or is_absent,
-                                    )
-                                entered_scores[cname] = "AB" if is_absent else val
-                                if not is_absent:
-                                    total_val += val
+                            # Render row-by-row so pressing Tab flows left-to-right (A -> B -> C -> D -> E)
+                            for row_start in range(0, len(crit_records), num_cols):
+                                row_items = crit_records[row_start : row_start + num_cols]
+                                cols = st.columns(num_cols)
+                                for col_idx, crow in enumerate(row_items):
+                                    c_idx = row_start + col_idx
+                                    cname = f"{crow['Criterion_Name']} (Max {crow['Max_Marks']})"
+                                    max_m = float(crow["Max_Marks"])
+                                    try:
+                                        default_m = float(prev_row.get(cname, 0.0))
+                                    except Exception:
+                                        default_m = 0.0
+
+                                    with cols[col_idx]:
+                                        val = st.number_input(
+                                            cname,
+                                            min_value=0.0,
+                                            max_value=max_m,
+                                            value=min(default_m, max_m),
+                                            step=0.5,
+                                            key=f"m_{reg_no}_{c_idx}",
+                                            disabled=is_locked or is_absent,
+                                        )
+                                    entered_scores[cname] = "AB" if is_absent else val
+                                    if not is_absent:
+                                        total_val += val
 
                             remarks = st.text_input(
                                 "Panel Remarks (Optional)",
@@ -539,8 +657,10 @@ with tab_panel:
                                 disabled=is_locked,
                             )
 
+                            score_text = "AB (Absent)" if is_absent else f"{total_val:.1f} / {max_possible:.1f}"
                             st.markdown(
-                                f"**Total Score:** `{'AB' if is_absent else f'{total_val:.1f}'}`"
+                                f'<div class="score-pill">🎯 Total Score: <span>{score_text}</span></div>',
+                                unsafe_allow_html=True,
                             )
 
                             if not is_locked:
@@ -567,9 +687,9 @@ with tab_panel:
                                     st.success(f"Saved marks for {reg_no} ({stu_name}).")
                                     st.rerun()
 
-                    st.divider()
-                    st.write(
-                        f"**Progress:** {saved_count} / {len(panel_students)} students saved for Panel {official_panel_no}."
+                    st.markdown(
+                        f'<div class="progress-banner">📊 Evaluation Progress: {saved_count} / {len(panel_students)} students saved for Panel {official_panel_no}</div>',
+                        unsafe_allow_html=True,
                     )
 
                     if not is_locked:
@@ -608,7 +728,10 @@ with tab_panel:
 # 6. TAB 2: ADMIN SETUP & MASTER EXPORT
 # ---------------------------------------------------------
 with tab_admin:
-    st.subheader("🔐 ADMINISTRATOR AUTHENTICATION")
+    st.markdown(
+        '<div class="section-card"><h3>🔐 Administrator Authentication</h3></div>',
+        unsafe_allow_html=True,
+    )
 
     if not st.session_state.get("admin_logged_in", False):
         a_col1, a_col2, a_col3 = st.columns([2, 2, 1])
@@ -619,7 +742,7 @@ with tab_admin:
         with a_col3:
             st.write("")
             st.write("")
-            if st.button("Login", type="primary", use_container_width=True):
+            if st.button("🔓 Login", type="primary", use_container_width=True):
                 if (
                     admin_u == st.secrets.get("ADMIN_USER", "admin")
                     and admin_p == st.secrets.get("ADMIN_PASS", "score2026")
@@ -704,8 +827,10 @@ with tab_admin:
                         f"Saved {len(panels_df)} Panels, {len(students_df)} Students, and {len(criteria_df)} Criteria to Google Sheets!"
                     )
 
-            st.divider()
-            st.subheader("📊 MASTER EXPORTS & PANEL CONTROL")
+            st.markdown(
+                '<div class="section-card"><h3>📊 Master Exports &amp; Panel Control</h3></div>',
+                unsafe_allow_html=True,
+            )
 
             panels_df = read_static_sheet(
                 "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
