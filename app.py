@@ -118,10 +118,17 @@ def get_spreadsheet():
     return client.open_by_key(sheet_id)
 
 
+def find_worksheet(spreadsheet, title):
+    target = title.strip().lower()
+    for ws in spreadsheet.worksheets():
+        if ws.title.strip().lower() == target:
+            return ws
+    return None
+
+
 def get_or_create_worksheet(spreadsheet, title, headers):
-    try:
-        ws = spreadsheet.worksheet(title)
-    except gspread.WorksheetNotFound:
+    ws = find_worksheet(spreadsheet, title)
+    if ws is None:
         ws = spreadsheet.add_worksheet(title=title, rows=2000, cols=max(20, len(headers) + 5))
         ws.append_row(headers)
     return ws
@@ -129,19 +136,18 @@ def get_or_create_worksheet(spreadsheet, title, headers):
 
 def read_sheet_df(spreadsheet, title, default_cols):
     """Reads all cells as exact strings via get_all_values() to prevent numeric/float mismatches."""
-    try:
-        ws = spreadsheet.worksheet(title)
-        values = ws.get_all_values()
-        if not values or len(values) < 2:
-            return pd.DataFrame(columns=default_cols)
-        headers = [str(h).strip() for h in values[0]]
-        df = pd.DataFrame(values[1:], columns=headers)
-        for col in default_cols:
-            if col not in df.columns:
-                df[col] = ""
-        return df
-    except Exception:
+    ws = find_worksheet(spreadsheet, title)
+    if ws is None:
         return pd.DataFrame(columns=default_cols)
+    values = ws.get_all_values()
+    if not values or len(values) < 2:
+        return pd.DataFrame(columns=default_cols)
+    headers = [str(h).strip() for h in values[0]]
+    df = pd.DataFrame(values[1:], columns=headers)
+    for col in default_cols:
+        if col not in df.columns:
+            df[col] = ""
+    return df
 
 
 def overwrite_sheet_df(spreadsheet, title, df):
@@ -381,6 +387,12 @@ with tab_panel:
             panels_df = read_sheet_df(
                 ss, "Panels", ["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot"]
             )
+            if panels_df.empty:
+                st.error(
+                    f"Could not read any rows from 'Panels' tab. Available tabs: {[w.title for w in ss.worksheets()]}"
+                )
+                st.stop()
+
             students_df = read_sheet_df(
                 ss, "Students", ["Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name"]
             )
@@ -401,7 +413,8 @@ with tab_panel:
 
             if matched_panel.empty:
                 st.error(
-                    "Invalid Panel Number or VIT Username. Please verify your assigned Panel Number and @vit.ac.in username."
+                    f"No match for Panel='{norm_panel(active_panel)}' & User='{active_user}'. "
+                    f"First 5 sheet rows: {panels_df[['Panel_Norm', 'User_Clean']].head(5).to_dict('records')}"
                 )
             else:
                 official_panel_no = str(matched_panel.iloc[0]["Panel_No"]).strip().upper()
