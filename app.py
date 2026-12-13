@@ -1,10 +1,12 @@
 import io
 import re
+import time
 from datetime import datetime
 import pandas as pd
 import pdfplumber
 import streamlit as st
 import gspread
+from gspread.exceptions import APIError, WorksheetNotFound
 from google.oauth2.service_account import Credentials
 
 # ---------------------------------------------------------
@@ -20,13 +22,11 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    /* Force clean light background everywhere regardless of OS/Browser Dark Mode */
     .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
         background-color: #f8fafc !important;
         color: #0f172a !important;
     }
 
-    /* Force all standard labels, headings, tabs, inputs, and text to dark slate */
     label, p, span, div, h1, h2, h3, h4,
     [data-testid="stWidgetLabel"] p,
     [data-testid="stMarkdownContainer"] p,
@@ -34,7 +34,6 @@ st.markdown(
         color: #0f172a !important;
     }
 
-    /* Top Banner Box */
     .banner-box {
         background: linear-gradient(90deg, #581c87 0%, #7e22ce 100%);
         padding: 18px 24px;
@@ -49,13 +48,11 @@ st.markdown(
         letter-spacing: 0.4px;
     }
 
-    /* Input fields */
     input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] div {
         background-color: #ffffff !important;
         color: #0f172a !important;
     }
 
-    /* File uploader dropzone & Browse files button */
     [data-testid="stFileUploaderDropzone"] {
         background-color: #ffffff !important;
         border: 1.5px dashed #94a3b8 !important;
@@ -75,7 +72,6 @@ st.markdown(
         border-color: #64748b !important;
     }
 
-    /* Primary action buttons (Red with crisp white text) */
     button[kind="primary"] {
         background-color: #b91c1c !important;
         color: #ffffff !important;
@@ -90,7 +86,6 @@ st.markdown(
         background-color: #991b1b !important;
     }
 
-    /* Active Tab Underline */
     button[data-baseweb="tab"][aria-selected="true"] p {
         color: #b91c1c !important;
         font-weight: 700 !important;
@@ -101,7 +96,7 @@ st.markdown(
 )
 
 # ---------------------------------------------------------
-# 2. GOOGLE SHEETS CONNECTION & HELPERS
+# 2. GOOGLE SHEETS CONNECTION, RETRY & CACHING HELPERS
 # ---------------------------------------------------------
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -118,45 +113,74 @@ def get_spreadsheet():
     return client.open_by_key(sheet_id)
 
 
-def find_worksheet(spreadsheet, title):
-    target = title.strip().lower()
-    for ws in spreadsheet.worksheets():
-        if ws.title.strip().lower() == target:
-            return ws
-    return None
+def run_with_retry(fn, retries=4, base_delay=2.0):
+    """Retries Google Sheets API calls automatically on transient 429 rate limits."""
+    for attempt in range(retries):
+        try:
+            return fn()
+        except APIError as e:
+            if "429" in str(e) and attempt < retries - 1:
+                time.sleep(base_delay * (attempt + 1))
+            else:
+                raise
 
 
 def get_or_create_worksheet(spreadsheet, title, headers):
-    ws = find_worksheet(spreadsheet, title)
-    if ws is None:
-        ws = spreadsheet.add_worksheet(title=title, rows=2000, cols=max(20, len(headers) + 5))
-        ws.append_row(headers, value_input_option="RAW")
-    return ws
+    def _op():
+        try:
+            return spreadsheet.worksheet(title)
+        except WorksheetNotFound:
+            ws = spreadsheet.add_worksheet(title=title, rows=2000, cols=max(20, len(headers) + 5))
+            ws.append_row(headers, value_input_option="RAW")
+            return ws
+
+    return run_with_retry(_op)
 
 
-def read_sheet_df(spreadsheet, title, default_cols):
-    """Reads all cells as exact strings via get_all_values() to prevent numeric/float mismatches."""
-    ws = find_worksheet(spreadsheet, title)
-    if ws is None:
-        return pd.DataFrame(columns=default_cols)
-    values = ws.get_all_values()
-    if not values or len(values) < 2:
-        return pd.DataFrame(columns=default_cols)
-    headers = [str(h).strip() for h in values[0]]
-    df = pd.DataFrame(values[1:], columns=headers)
-    for col in default_cols:
-        if col not in df.columns:
-            df[col] = ""
-    return df
+def _fetch_sheet_raw(title, default_cols):
+    ss = get_spreadsheet()
+
+    def _op():
+        try:
+            ws = ss.worksheet(title)
+        except WorksheetNotFound:
+            return pd.DataFrame(columns=default_cols)
+        values = ws.get_all_values()
+        if not values or len(values) < 2:
+            return pd.DataFrame(columns=default_cols)
+        headers = [str(h).strip() for h in values[0]]
+        df = pd.DataFrame(values[1:], columns=headers)
+        for col in default_cols:
+            if col not in df.columns:
+                df[col] = ""
+        return df
+
+    return run_with_retry(_op)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def read_static_sheet(title, default_cols):
+    """Caches Panels, Students, and Criteria for 5 minutes to prevent 429 quota limits."""
+    return _fetch_sheet_raw(title, list(default_cols))
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def read_live_sheet(title, default_cols):
+    """Caches Marks_Store and Submitted_Marks for 30s; cleared immediately on every save."""
+    return _fetch_sheet_raw(title, list(default_cols))
 
 
 def overwrite_sheet_df(spreadsheet, title, df):
-    """Clears the worksheet and writes values in RAW mode so Google Sheets never adds leading apostrophes."""
     headers = list(df.columns)
     ws = get_or_create_worksheet(spreadsheet, title, headers)
-    ws.clear()
-    rows = [headers] + df.fillna("").astype(str).values.tolist()
-    ws.update(values=rows, range_name="A1", value_input_option="RAW")
+
+    def _op():
+        ws.clear()
+        rows = [headers] + df.fillna("").astype(str).values.tolist()
+        ws.update(values=rows, range_name="A1", value_input_option="RAW")
+
+    run_with_retry(_op)
+    st.cache_data.clear()
 
 
 # ---------------------------------------------------------
@@ -192,9 +216,6 @@ IGNORED_PANEL_TOKENS = {
 
 
 def parse_schedule_pdf(pdf_bytes):
-    """
-    Parses VIT SCORE Panel Schedule PDF tables/text into Panels and Students DataFrames.
-    """
     panels_dict = {}
     students_rows = []
     current_panel = "1"
@@ -386,23 +407,21 @@ with tab_panel:
     if active_panel and active_user:
         try:
             ss = get_spreadsheet()
-            panels_df = read_sheet_df(
-                ss, "Panels", ["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot"]
+            panels_df = read_static_sheet(
+                "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
             )
             if panels_df.empty:
-                st.error(
-                    f"Could not read any rows from 'Panels' tab. Available tabs: {[w.title for w in ss.worksheets()]}"
-                )
+                st.error("No panels found in Google Sheets. Please ask Admin to upload the Panel Schedule PDF.")
                 st.stop()
 
-            students_df = read_sheet_df(
-                ss, "Students", ["Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name"]
+            students_df = read_static_sheet(
+                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name")
             )
-            criteria_df = read_sheet_df(
-                ss, "Criteria", ["Criterion_ID", "Criterion_Name", "Max_Marks"]
+            criteria_df = read_static_sheet(
+                "Criteria", ("Criterion_ID", "Criterion_Name", "Max_Marks")
             )
-            submitted_df = read_sheet_df(
-                ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
+            submitted_df = read_live_sheet(
+                "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
             )
 
             panels_df["Panel_Norm"] = panels_df["Panel_No"].apply(norm_panel)
@@ -415,8 +434,7 @@ with tab_panel:
 
             if matched_panel.empty:
                 st.error(
-                    f"No match for Panel='{norm_panel(active_panel)}' & User='{active_user}'. "
-                    f"First 5 sheet rows: {panels_df[['Panel_Norm', 'User_Clean']].head(5).to_dict('records')}"
+                    "Invalid Panel Number or VIT Username. Please verify your assigned Panel Number and @vit.ac.in username."
                 )
             else:
                 official_panel_no = norm_panel(matched_panel.iloc[0]["Panel_No"])
@@ -447,18 +465,20 @@ with tab_panel:
                         f"{r['Criterion_Name']} (Max {r['Max_Marks']})"
                         for _, r in criteria_df.iterrows()
                     ]
-                    base_cols = [
-                        "Panel_No",
-                        "Reg_No",
-                        "Student_Name",
-                        "Status",
-                        *crit_cols,
-                        "Total_Marks",
-                        "Remarks",
-                        "Updated_By",
-                        "Updated_At",
-                    ]
-                    marks_df = read_sheet_df(ss, "Marks_Store", base_cols)
+                    base_cols = tuple(
+                        [
+                            "Panel_No",
+                            "Reg_No",
+                            "Student_Name",
+                            "Status",
+                            *crit_cols,
+                            "Total_Marks",
+                            "Remarks",
+                            "Updated_By",
+                            "Updated_At",
+                        ]
+                    )
+                    marks_df = read_live_sheet("Marks_Store", base_cols)
 
                     st.markdown("### Student Evaluation Entry")
                     st.caption(
@@ -525,7 +545,7 @@ with tab_panel:
 
                             if not is_locked:
                                 if st.button(f"💾 Save Marks for {reg_no}", key=f"save_{reg_no}"):
-                                    fresh_marks = read_sheet_df(ss, "Marks_Store", base_cols)
+                                    fresh_marks = _fetch_sheet_raw("Marks_Store", list(base_cols))
                                     fresh_marks = fresh_marks[
                                         fresh_marks["Reg_No"].astype(str).str.strip() != reg_no
                                     ]
@@ -558,8 +578,7 @@ with tab_panel:
                             type="primary",
                             disabled=(saved_count < len(panel_students)),
                         ):
-                            fresh_sub = read_sheet_df(
-                                ss,
+                            fresh_sub = _fetch_sheet_raw(
                                 "Submitted_Marks",
                                 ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
                             )
@@ -638,9 +657,12 @@ with tab_admin:
             if reset_btn:
                 with st.spinner("Clearing all Google Sheet tabs..."):
                     for tname in ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks"]:
-                        ws = find_worksheet(ss, tname)
-                        if ws is not None:
-                            ws.clear()
+                        try:
+                            ws = ss.worksheet(tname)
+                            run_with_retry(ws.clear)
+                        except WorksheetNotFound:
+                            pass
+                    st.cache_data.clear()
                 st.success("All tabs cleared! Upload your Schedule PDF and Criteria file above.")
                 st.rerun()
 
@@ -685,13 +707,15 @@ with tab_admin:
             st.divider()
             st.subheader("📊 MASTER EXPORTS & PANEL CONTROL")
 
-            panels_df = read_sheet_df(
-                ss, "Panels", ["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot"]
+            panels_df = read_static_sheet(
+                "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
             )
-            submitted_df = read_sheet_df(
-                ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
+            submitted_df = read_live_sheet(
+                "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
             )
-            marks_df = read_sheet_df(ss, "Marks_Store", ["Panel_No", "Reg_No", "Student_Name", "Total_Marks"])
+            marks_df = read_live_sheet(
+                "Marks_Store", ("Panel_No", "Reg_No", "Student_Name", "Total_Marks")
+            )
 
             submitted_norms = set(submitted_df["Panel_No"].apply(norm_panel).tolist())
             pending_df = panels_df[
@@ -725,6 +749,7 @@ with tab_admin:
 
             with e_col3:
                 if st.button("🔄 Refresh Status", use_container_width=True):
+                    st.cache_data.clear()
                     st.rerun()
 
             if not panels_df.empty:
