@@ -12,7 +12,7 @@ Share the Google Sheet with the service-account email as Editor.
 import io
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 import hashlib
 import pandas as pd
 import pdfplumber
@@ -34,9 +34,15 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    /* Clean soft-tinted light background regardless of OS/Browser Dark Mode */
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+    html, body, [class*="css"] {
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+    }
+
+    /* Vibrant Pastel Aurora Background (Overrides Dark Mode cleanly) */
     .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
-        background: linear-gradient(180deg, #f3f0ff 0%, #f8fafc 28%, #f1f5f9 100%) !important;
+        background: linear-gradient(135deg, #fdf2f8 0%, #ede9fe 32%, #e0f2fe 68%, #ecfdf5 100%) !important;
         color: #0f172a !important;
     }
 
@@ -47,93 +53,212 @@ st.markdown(
         color: #0f172a !important;
     }
 
-    /* Vibrant VIT SCORE Hero Banner */
+    /* Vibrant Multi-Stop Hero Banner */
     .banner-box {
-        background: linear-gradient(120deg, #3b0764 0%, #6d28d9 52%, #1d4ed8 100%);
-        padding: 22px 28px;
-        border-radius: 14px;
-        margin-bottom: 20px;
-        border-bottom: 4px solid #f59e0b;
-        box-shadow: 0 8px 20px rgba(76, 29, 149, 0.22);
+        background: linear-gradient(125deg, #4c1d95 0%, #7c3aed 38%, #db2777 75%, #f59e0b 100%);
+        padding: 26px 32px;
+        border-radius: 18px;
+        margin-bottom: 22px;
+        border: 2px solid rgba(255, 255, 255, 0.35);
+        box-shadow: 0 12px 28px rgba(109, 40, 217, 0.28);
+        position: relative;
+        overflow: hidden;
+    }
+    .banner-badge {
+        display: inline-block;
+        background: rgba(255, 255, 255, 0.2);
+        backdrop-filter: blur(6px);
+        color: #ffffff !important;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 0.78rem !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+        margin-bottom: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.35);
     }
     .banner-box h2 {
         color: #ffffff !important;
-        margin: 0 0 4px 0 !important;
-        font-size: 1.65rem !important;
+        margin: 0 0 6px 0 !important;
+        font-size: 1.85rem !important;
         font-weight: 800 !important;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.3px;
+        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
     }
     .banner-box p {
-        color: #fde68a !important;
+        color: #fef3c7 !important;
         margin: 0 !important;
-        font-size: 0.95rem !important;
+        font-size: 0.98rem !important;
         font-weight: 600 !important;
     }
 
-    /* Section Header Accent Cards */
+    /* Color-Coded Section Header Cards */
     .section-card {
-        background: #ffffff;
-        border-left: 5px solid #6d28d9;
-        padding: 12px 18px;
-        border-radius: 10px;
-        margin: 8px 0 14px 0;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+        background: linear-gradient(90deg, #ffffff 0%, #faf5ff 100%);
+        border-left: 6px solid #7c3aed;
+        border-top: 1px solid #e9d5ff;
+        border-right: 1px solid #e9d5ff;
+        border-bottom: 1px solid #e9d5ff;
+        padding: 14px 20px;
+        border-radius: 14px;
+        margin: 10px 0 16px 0;
+        box-shadow: 0 4px 14px rgba(124, 58, 237, 0.08);
     }
     .section-card h3 {
         margin: 0 !important;
-        color: #4c1d95 !important;
-        font-size: 1.15rem !important;
-        font-weight: 700 !important;
+        color: #5b21b6 !important;
+        font-size: 1.18rem !important;
+        font-weight: 800 !important;
     }
 
-    /* Total Score Pill */
+    .section-card-teal {
+        background: linear-gradient(90deg, #ffffff 0%, #ecfdf5 100%);
+        border-left: 6px solid #059669;
+        border-top: 1px solid #a7f3d0;
+        border-right: 1px solid #a7f3d0;
+        border-bottom: 1px solid #a7f3d0;
+        padding: 14px 20px;
+        border-radius: 14px;
+        margin: 12px 0 16px 0;
+        box-shadow: 0 4px 14px rgba(5, 150, 105, 0.08);
+    }
+    .section-card-teal h3 {
+        margin: 0 !important;
+        color: #065f46 !important;
+        font-size: 1.18rem !important;
+        font-weight: 800 !important;
+    }
+
+    .section-card-amber {
+        background: linear-gradient(90deg, #ffffff 0%, #fffbeb 100%);
+        border-left: 6px solid #d97706;
+        border-top: 1px solid #fde68a;
+        border-right: 1px solid #fde68a;
+        border-bottom: 1px solid #fde68a;
+        padding: 14px 20px;
+        border-radius: 14px;
+        margin: 12px 0 16px 0;
+        box-shadow: 0 4px 14px rgba(217, 119, 6, 0.08);
+    }
+    .section-card-amber h3 {
+        margin: 0 !important;
+        color: #92400e !important;
+        font-size: 1.18rem !important;
+        font-weight: 800 !important;
+    }
+
+    /* Vibrant Total Score Pills */
     .score-pill {
         display: inline-block;
-        background: linear-gradient(90deg, #ecfdf5 0%, #d1fae5 100%);
-        border: 1.5px solid #10b981;
-        color: #065f46 !important;
-        padding: 6px 14px;
+        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        border: 2px solid #6ee7b7;
+        color: #ffffff !important;
+        padding: 8px 18px;
         border-radius: 999px;
-        font-weight: 700;
-        font-size: 0.95rem;
-        margin: 4px 0 10px 0;
+        font-weight: 800;
+        font-size: 0.98rem;
+        margin: 6px 0 12px 0;
+        box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
     }
     .score-pill span {
-        color: #065f46 !important;
+        color: #ffffff !important;
+    }
+    .score-pill-ab {
+        display: inline-block;
+        background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
+        border: 2px solid #fde68a;
+        color: #ffffff !important;
+        padding: 8px 18px;
+        border-radius: 999px;
+        font-weight: 800;
+        font-size: 0.98rem;
+        margin: 6px 0 12px 0;
+        box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25);
+    }
+    .score-pill-ab span {
+        color: #ffffff !important;
     }
 
     /* Progress Bar Card */
     .progress-banner {
-        background: linear-gradient(90deg, #eff6ff 0%, #e0e7ff 100%);
-        border: 1.5px solid #6366f1;
-        border-radius: 10px;
-        padding: 12px 18px;
-        margin: 12px 0;
-        font-weight: 700;
+        background: linear-gradient(120deg, #eff6ff 0%, #e0e7ff 50%, #fae8ff 100%);
+        border: 2px solid #818cf8;
+        border-radius: 14px;
+        padding: 16px 20px;
+        margin: 16px 0;
+        font-weight: 800;
         color: #1e1b4b !important;
+        box-shadow: 0 4px 14px rgba(99, 102, 241, 0.12);
     }
+    .progress-track {
+        width: 100%;
+        height: 12px;
+        background: #cbd5e1;
+        border-radius: 999px;
+        overflow: hidden;
+        margin-top: 10px;
+    }
+    .progress-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #6366f1 0%, #ec4899 55%, #10b981 100%);
+        border-radius: 999px;
+        transition: width 0.4s ease;
+    }
+
+    /* Colorful Custom KPI Metric Cards */
+    .kpi-card {
+        padding: 18px 20px;
+        border-radius: 16px;
+        color: #ffffff !important;
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+        margin-bottom: 12px;
+    }
+    .kpi-card .kpi-label {
+        font-size: 0.85rem !important;
+        font-weight: 700 !important;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+        color: rgba(255, 255, 255, 0.9) !important;
+        margin-bottom: 4px;
+    }
+    .kpi-card .kpi-value {
+        font-size: 1.9rem !important;
+        font-weight: 800 !important;
+        color: #ffffff !important;
+        line-height: 1.1;
+    }
+    .kpi-indigo { background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); }
+    .kpi-emerald { background: linear-gradient(135deg, #059669 0%, #10b981 100%); }
+    .kpi-amber { background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%); }
+    .kpi-cyan { background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%); }
 
     /* Navigation Tabs */
     [data-baseweb="tab-list"] {
-        background-color: #ffffff !important;
-        padding: 6px 10px;
-        border-radius: 12px;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
-        gap: 8px;
+        background: rgba(255, 255, 255, 0.9) !important;
+        backdrop-filter: blur(8px);
+        padding: 8px 12px;
+        border-radius: 14px;
+        border: 1.5px solid #ddd6fe;
+        box-shadow: 0 4px 14px rgba(109, 40, 217, 0.08);
+        gap: 10px;
     }
     button[data-baseweb="tab"] {
-        border-radius: 8px !important;
-        padding: 8px 16px !important;
+        border-radius: 10px !important;
+        padding: 10px 20px !important;
+        transition: all 0.2s ease !important;
     }
     button[data-baseweb="tab"] p {
-        color: #334155 !important;
-        font-weight: 600 !important;
+        color: #475569 !important;
+        font-weight: 700 !important;
+        font-size: 0.98rem !important;
     }
     button[data-baseweb="tab"][aria-selected="true"] {
-        background: linear-gradient(90deg, #ede9fe 0%, #dbeafe 100%) !important;
+        background: linear-gradient(120deg, #6d28d9 0%, #2563eb 100%) !important;
+        box-shadow: 0 4px 12px rgba(109, 40, 217, 0.28) !important;
     }
     button[data-baseweb="tab"][aria-selected="true"] p {
-        color: #4c1d95 !important;
+        color: #ffffff !important;
         font-weight: 800 !important;
     }
 
@@ -141,73 +266,98 @@ st.markdown(
     input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] div {
         background-color: #ffffff !important;
         color: #0f172a !important;
-        border-color: #cbd5e1 !important;
+        border-color: #c4b5fd !important;
+        border-radius: 10px !important;
     }
     [data-baseweb="input"]:focus-within {
-        border-color: #6d28d9 !important;
-        box-shadow: 0 0 0 2px rgba(109, 40, 217, 0.2) !important;
+        border-color: #7c3aed !important;
+        box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.22) !important;
     }
 
     /* Student Expanders */
     [data-testid="stExpander"] {
         background-color: #ffffff !important;
-        border: 1.5px solid #ddd6fe !important;
-        border-radius: 12px !important;
-        box-shadow: 0 2px 8px rgba(109, 40, 217, 0.06) !important;
-        margin-bottom: 10px !important;
+        border: 2px solid #c4b5fd !important;
+        border-radius: 14px !important;
+        box-shadow: 0 4px 14px rgba(109, 40, 217, 0.07) !important;
+        margin-bottom: 12px !important;
+        overflow: hidden;
     }
     [data-testid="stExpander"] summary {
-        background: linear-gradient(90deg, #faf5ff 0%, #f8fafc 100%) !important;
-        border-radius: 10px !important;
+        background: linear-gradient(90deg, #f5f3ff 0%, #eff6ff 55%, #fdf2f8 100%) !important;
+        padding: 12px 16px !important;
         font-weight: 700 !important;
+    }
+    [data-testid="stExpander"] summary:hover {
+        background: linear-gradient(90deg, #ede9fe 0%, #dbeafe 55%, #fce7f3 100%) !important;
     }
 
     /* File Uploader Dropzone */
     [data-testid="stFileUploaderDropzone"] {
-        background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%) !important;
-        border: 2px dashed #8b5cf6 !important;
-        border-radius: 12px !important;
+        background: linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%) !important;
+        border: 2.5px dashed #7c3aed !important;
+        border-radius: 14px !important;
     }
 
     /* Secondary Buttons (Save Student, Refresh, Downloads) */
     [data-testid="stFileUploaderDropzone"] button,
     button[kind="secondary"],
     [data-testid="stDownloadButton"] button {
-        background: linear-gradient(90deg, #eff6ff 0%, #e0e7ff 100%) !important;
-        color: #1e3a8a !important;
-        border: 1.5px solid #93c5fd !important;
-        border-radius: 8px !important;
+        background: linear-gradient(120deg, #0284c7 0%, #2563eb 100%) !important;
+        color: #ffffff !important;
+        border: none !important;
+        border-radius: 10px !important;
         font-weight: 700 !important;
+        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22) !important;
+        transition: transform 0.15s ease, box-shadow 0.15s ease !important;
     }
     [data-testid="stDownloadButton"] button p,
-    button[kind="secondary"] p {
-        color: #1e3a8a !important;
+    [data-testid="stDownloadButton"] button span,
+    button[kind="secondary"] p,
+    button[kind="secondary"] span,
+    [data-testid="stFileUploaderDropzone"] button span {
+        color: #ffffff !important;
     }
     button[kind="secondary"]:hover,
     [data-testid="stDownloadButton"] button:hover {
-        background: linear-gradient(90deg, #dbeafe 0%, #c7d2fe 100%) !important;
-        border-color: #3b82f6 !important;
+        background: linear-gradient(120deg, #0369a1 0%, #1d4ed8 100%) !important;
+        transform: translateY(-1px);
+        box-shadow: 0 6px 14px rgba(37, 99, 235, 0.3) !important;
     }
 
     /* Primary Action Buttons (Load Panel, Final Submit, Parse & Save) */
     button[kind="primary"] {
-        background: linear-gradient(90deg, #b91c1c 0%, #dc2626 100%) !important;
+        background: linear-gradient(120deg, #e11d48 0%, #db2777 50%, #9333ea 100%) !important;
         color: #ffffff !important;
         border: none !important;
-        border-radius: 8px !important;
-        font-weight: 700 !important;
-        box-shadow: 0 4px 10px rgba(185, 28, 28, 0.25) !important;
+        border-radius: 10px !important;
+        font-weight: 800 !important;
+        box-shadow: 0 6px 16px rgba(219, 39, 119, 0.32) !important;
+        transition: transform 0.15s ease, box-shadow 0.15s ease !important;
     }
     button[kind="primary"] p, button[kind="primary"] span, button[kind="primary"] div {
         color: #ffffff !important;
     }
     button[kind="primary"]:hover {
-        background: linear-gradient(90deg, #991b1b 0%, #b91c1c 100%) !important;
+        background: linear-gradient(120deg, #be123c 0%, #be185d 50%, #7e22ce 100%) !important;
+        transform: translateY(-1px);
+        box-shadow: 0 8px 20px rgba(219, 39, 119, 0.4) !important;
     }
-    /* Dashboard metrics and readable tables */
-    [data-testid="stMetric"] { background: #ffffff; border: 1px solid #ddd6fe; padding: 12px; border-radius: 12px; }
-    [data-testid="stDataFrame"] { border: 1px solid #ddd6fe; border-radius: 10px; }
-    div.stButton > button { min-height: 42px; }
+    button[kind="primary"]:disabled {
+        background: #cbd5e1 !important;
+        box-shadow: none !important;
+    }
+
+    /* Readable tables & buttons */
+    [data-testid="stDataFrame"] {
+        border: 2px solid #c4b5fd;
+        border-radius: 12px;
+        overflow: hidden;
+        background: #ffffff;
+    }
+    div.stButton > button {
+        min-height: 44px;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -292,10 +442,12 @@ def overwrite_sheet_df(spreadsheet, title, df):
     """Replace a master/configuration tab. Never use this for individual mark saves."""
     headers = list(df.columns)
     ws = get_or_create_worksheet(spreadsheet, title, headers)
+
     def _op():
         ws.clear()
         rows = [headers] + df.fillna("").astype(str).values.tolist()
         ws.update(values=rows, range_name="A1", value_input_option="RAW")
+
     run_with_retry(_op)
     st.cache_data.clear()
 
@@ -303,6 +455,7 @@ def overwrite_sheet_df(spreadsheet, title, df):
 def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
     """Update one matching row or append one row; avoids whole-tab clear/rewrite."""
     ws = get_or_create_worksheet(spreadsheet, title, headers)
+
     def _op():
         values = ws.get_all_values()
         if not values:
@@ -312,16 +465,19 @@ def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
         if key_column not in current_headers:
             raise ValueError(f"Missing key column {key_column} in {title}.")
         key_idx = current_headers.index(key_column)
-        matches = [row_num for row_num, row in enumerate(values[1:], start=2)
-                   if len(row) > key_idx and str(row[key_idx]).strip() == str(key_value).strip()]
+        matches = [
+            row_num
+            for row_num, row in enumerate(values[1:], start=2)
+            if len(row) > key_idx and str(row[key_idx]).strip() == str(key_value).strip()
+        ]
         row_values = [str(record.get(h, "")) for h in current_headers]
         if matches:
-            # Update first row and remove any legacy duplicates for this key.
             ws.update(values=[row_values], range_name=f"A{matches[0]}", value_input_option="RAW")
             for row_num in reversed(matches[1:]):
                 ws.delete_rows(row_num)
         else:
             ws.append_row(row_values, value_input_option="RAW")
+
     run_with_retry(_op)
     st.cache_data.clear()
 
@@ -329,9 +485,12 @@ def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
 def append_audit(spreadsheet, action, actor, panel="", reg_no="", details=""):
     headers = ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"]
     ws = get_or_create_worksheet(spreadsheet, "Audit_Log", headers)
-    run_with_retry(lambda: ws.append_row([
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, actor, panel, reg_no, details
-    ], value_input_option="RAW"))
+    run_with_retry(
+        lambda: ws.append_row(
+            [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, actor, panel, reg_no, details],
+            value_input_option="RAW",
+        )
+    )
 
 
 def make_backup_workbook(spreadsheet):
@@ -343,7 +502,9 @@ def make_backup_workbook(spreadsheet):
             try:
                 vals = spreadsheet.worksheet(name).get_all_values()
                 if vals:
-                    pd.DataFrame(vals[1:], columns=vals[0]).to_excel(writer, index=False, sheet_name=name[:31])
+                    pd.DataFrame(vals[1:], columns=vals[0]).to_excel(
+                        writer, index=False, sheet_name=name[:31]
+                    )
                 else:
                     pd.DataFrame().to_excel(writer, index=False, sheet_name=name[:31])
             except WorksheetNotFound:
@@ -471,8 +632,12 @@ def parse_schedule_pdf(pdf_bytes):
                             }
 
                         non_reg_cells = [
-                            c for c in cells
-                            if c and reg_no not in c.upper() and not c.isdigit() and "@vit.ac.in" not in c.lower()
+                            c
+                            for c in cells
+                            if c
+                            and reg_no not in c.upper()
+                            and not c.isdigit()
+                            and "@vit.ac.in" not in c.lower()
                         ]
                         student_name = non_reg_cells[0] if len(non_reg_cells) >= 1 else ""
                         project_title = non_reg_cells[1] if len(non_reg_cells) >= 2 else ""
@@ -539,6 +704,7 @@ def parse_criteria_file(uploaded_file):
 st.markdown(
     """
     <div class="banner-box">
+        <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • EVALUATION SUITE</div>
         <h2>🎓 VIT SCORE — PROJECT REVIEW EVALUATION PORTAL</h2>
         <p>School of Computer Science and Engineering &amp; Information Systems • Automated Panel Mark Submission</p>
     </div>
@@ -669,7 +835,7 @@ with tab_panel:
                     marks_df = read_live_sheet("Marks_Store", base_cols)
 
                     st.markdown(
-                        '<div class="section-card"><h3>📝 Student Evaluation Entry</h3></div>',
+                        '<div class="section-card-teal"><h3>📝 Student Evaluation Entry</h3></div>',
                         unsafe_allow_html=True,
                     )
                     st.caption(
@@ -691,16 +857,23 @@ with tab_panel:
                             & (marks_df["Panel_No"].apply(norm_panel) == official_panel_no)
                         ]
                         prev_row = existing.iloc[0].to_dict() if not existing.empty else {}
-                        if prev_row and str(prev_row.get("Status", "")).upper() in {"AB", "PRESENT"}:
+                        prev_status = str(prev_row.get("Status", "")).upper()
+                        if prev_row and prev_status in {"AB", "PRESENT"}:
                             saved_count += 1
 
+                        status_badge = (
+                            f"🟢 SAVED ({prev_row.get('Total_Marks', '')})"
+                            if prev_status == "PRESENT"
+                            else ("🟠 ABSENT (AB)" if prev_status == "AB" else "🟣 PENDING")
+                        )
+
                         with st.expander(
-                            f"{'✅' if prev_row else '⏳'} {reg_no} — {stu_name} | {proj_title[:65]}",
+                            f"{status_badge}  |  {reg_no} — {stu_name}  •  {proj_title[:65]}",
                             expanded=not bool(prev_row),
                         ):
                             is_absent = st.checkbox(
                                 "Mark Student Absent (AB)",
-                                value=(str(prev_row.get("Status", "")).upper() == "AB"),
+                                value=(prev_status == "AB"),
                                 key=f"ab_{reg_no}",
                                 disabled=is_locked,
                             )
@@ -708,7 +881,6 @@ with tab_panel:
                             entered_scores = {}
                             total_val = 0.0
 
-                            # Render row-by-row so pressing Tab flows left-to-right (A -> B -> C -> D -> E)
                             for row_start in range(0, len(crit_records), num_cols):
                                 row_items = crit_records[row_start : row_start + num_cols]
                                 cols = st.columns(num_cols)
@@ -742,11 +914,16 @@ with tab_panel:
                                 disabled=is_locked,
                             )
 
-                            score_text = "AB (Absent)" if is_absent else f"{total_val:.1f} / {max_possible:.1f}"
-                            st.markdown(
-                                f'<div class="score-pill">🎯 Total Score: <span>{score_text}</span></div>',
-                                unsafe_allow_html=True,
-                            )
+                            if is_absent:
+                                st.markdown(
+                                    '<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>',
+                                    unsafe_allow_html=True,
+                                )
+                            else:
+                                st.markdown(
+                                    f'<div class="score-pill">🎯 Total Score: <span>{total_val:.1f} / {max_possible:.1f}</span></div>',
+                                    unsafe_allow_html=True,
+                                )
 
                             if not is_locked:
                                 if st.button(f"💾 Save Marks for {reg_no}", key=f"save_{reg_no}"):
@@ -776,13 +953,28 @@ with tab_panel:
                                             "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                                         }
                                         upsert_record(ss, "Marks_Store", list(base_cols), "Reg_No", reg_no, new_record)
-                                        append_audit(ss, "MARKS_SAVED", active_user, official_panel_no, reg_no,
-                                                     f"Status={new_record['Status']}; Total={new_record['Total_Marks']}")
+                                        append_audit(
+                                            ss,
+                                            "MARKS_SAVED",
+                                            active_user,
+                                            official_panel_no,
+                                            reg_no,
+                                            f"Status={new_record['Status']}; Total={new_record['Total_Marks']}",
+                                        )
                                         st.success(f"Saved marks for {reg_no} ({stu_name}).")
                                         st.rerun()
 
+                    total_stu_count = len(panel_students)
+                    pct = int((saved_count / total_stu_count) * 100) if total_stu_count > 0 else 0
                     st.markdown(
-                        f'<div class="progress-banner">📊 Evaluation Progress: {saved_count} / {len(panel_students)} students saved for Panel {official_panel_no}</div>',
+                        f"""
+                        <div class="progress-banner">
+                            📊 Evaluation Progress: {saved_count} / {total_stu_count} students saved for Panel {official_panel_no} ({pct}%)
+                            <div class="progress-track">
+                                <div class="progress-fill" style="width: {pct}%;"></div>
+                            </div>
+                        </div>
+                        """,
                         unsafe_allow_html=True,
                     )
 
@@ -792,8 +984,13 @@ with tab_panel:
                             type="primary",
                             disabled=(saved_count < len(panel_students)),
                         ):
-                            fresh_sub = _fetch_sheet_raw("Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"])
-                            if not fresh_sub.empty and (fresh_sub["Panel_No"].apply(norm_panel) == official_panel_no).any():
+                            fresh_sub = _fetch_sheet_raw(
+                                "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
+                            )
+                            if (
+                                not fresh_sub.empty
+                                and (fresh_sub["Panel_No"].apply(norm_panel) == official_panel_no).any()
+                            ):
                                 st.error("This panel has already been submitted. Refresh the page.")
                                 st.stop()
                             submit_record = {
@@ -802,12 +999,18 @@ with tab_panel:
                                 "Submitted_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                                 "Status": "SUBMITTED",
                             }
-                            upsert_record(ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
-                                          "Panel_No", official_panel_no, submit_record)
-                            append_audit(ss, "PANEL_SUBMITTED", active_user, official_panel_no, "", "Final submission")
-                            st.success(
-                                f"Panel {official_panel_no} marks locked and submitted to Admin!"
+                            upsert_record(
+                                ss,
+                                "Submitted_Marks",
+                                ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
+                                "Panel_No",
+                                official_panel_no,
+                                submit_record,
                             )
+                            append_audit(
+                                ss, "PANEL_SUBMITTED", active_user, official_panel_no, "", "Final submission"
+                            )
+                            st.success(f"Panel {official_panel_no} marks locked and submitted to Admin!")
                             st.rerun()
         except Exception as e:
             st.error(f"Connection error: {e}")
@@ -849,8 +1052,13 @@ with tab_admin:
                     configured_pass = st.secrets.get("ADMIN_PASS", "")
                     if not configured_user or not configured_pass:
                         st.error("Admin credentials are not configured in Streamlit secrets. Set ADMIN_USER and ADMIN_PASS.")
-                    elif admin_u == configured_user and hashlib.sha256(admin_p.encode()).digest() == hashlib.sha256(configured_pass.encode()).digest():
+                    elif (
+                        admin_u == configured_user
+                        and hashlib.sha256(admin_p.encode()).digest()
+                        == hashlib.sha256(configured_pass.encode()).digest()
+                    ):
                         st.session_state["admin_logged_in"] = True
+                        st.session_state["admin_user_saved"] = admin_u
                         st.session_state["admin_login_at"] = time.time()
                         st.session_state["admin_login_attempts"] = 0
                         st.rerun()
@@ -862,7 +1070,13 @@ with tab_admin:
     else:
         try:
             ss = get_spreadsheet()
+            admin_actor = st.session_state.get("admin_user_saved", "admin")
             st.success("✅ Admin authenticated and connected to Google Sheets.")
+
+            st.markdown(
+                '<div class="section-card-amber"><h3>📂 Schedule &amp; Criteria Configuration</h3></div>',
+                unsafe_allow_html=True,
+            )
 
             u_col1, u_col2 = st.columns(2)
             with u_col1:
@@ -891,11 +1105,16 @@ with tab_admin:
 
             if st.session_state.get("reset_confirmation_required"):
                 st.error("DANGER: This permanently clears all evaluation data and configuration tabs.")
-                st.download_button("⬇️ Download complete backup before reset",
-                                   data=st.session_state.get("reset_backup_bytes", b""),
-                                   file_name=f"VIT_SCORE_Backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
-                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                confirm_reset = st.checkbox("I have downloaded the backup and understand that all listed tabs will be cleared.", key="confirm_full_reset")
+                st.download_button(
+                    "⬇️ Download complete backup before reset",
+                    data=st.session_state.get("reset_backup_bytes", b""),
+                    file_name=f"VIT_SCORE_Backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+                confirm_reset = st.checkbox(
+                    "I have downloaded the backup and understand that all listed tabs will be cleared.",
+                    key="confirm_full_reset",
+                )
                 c_yes, c_no = st.columns(2)
                 with c_yes:
                     if st.button("⚠️ Confirm permanent reset", type="primary", disabled=not confirm_reset):
@@ -958,15 +1177,21 @@ with tab_admin:
                             "Submitted_Marks",
                             ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
                         )
-                        append_audit(ss, "MASTER_DATA_UPLOADED", admin_u, "", "",
-                                     f"Panels={len(panels_df)}, Students={len(students_df)}, Criteria={len(criteria_df)}")
+                        append_audit(
+                            ss,
+                            "MASTER_DATA_UPLOADED",
+                            admin_actor,
+                            "",
+                            "",
+                            f"Panels={len(panels_df)}, Students={len(students_df)}, Criteria={len(criteria_df)}",
+                        )
 
                     st.success(
                         f"Saved {len(panels_df)} Panels, {len(students_df)} Students, and {len(criteria_df)} Criteria to Google Sheets!"
                     )
 
             st.markdown(
-                '<div class="section-card"><h3>📊 Master Exports &amp; Panel Control</h3></div>',
+                '<div class="section-card-teal"><h3>📊 Master Exports &amp; Panel Control</h3></div>',
                 unsafe_allow_html=True,
             )
 
@@ -985,16 +1210,46 @@ with tab_admin:
                 ~panels_df["Panel_No"].apply(norm_panel).isin(submitted_norms)
             ]
 
-            students_master = read_static_sheet("Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name"))
+            students_master = read_static_sheet(
+                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name")
+            )
             total_students = len(students_master)
-            evaluated_students = len(marks_df[marks_df.get("Status", pd.Series(dtype=str)).astype(str).str.upper().isin(["PRESENT", "AB"])]) if not marks_df.empty and "Status" in marks_df.columns else 0
+            evaluated_students = (
+                len(
+                    marks_df[
+                        marks_df.get("Status", pd.Series(dtype=str))
+                        .astype(str)
+                        .str.upper()
+                        .isin(["PRESENT", "AB"])
+                    ]
+                )
+                if not marks_df.empty and "Status" in marks_df.columns
+                else 0
+            )
             submitted_count = len(submitted_norms)
             pending_count = max(0, len(panels_df) - submitted_count)
+
             d1, d2, d3, d4 = st.columns(4)
-            d1.metric("Total Panels", len(panels_df))
-            d2.metric("Submitted Panels", submitted_count)
-            d3.metric("Pending Panels", pending_count)
-            d4.metric("Students with Saved Marks", f"{evaluated_students} / {total_students}")
+            with d1:
+                st.markdown(
+                    f'<div class="kpi-card kpi-indigo"><div class="kpi-label">🏛️ Total Panels</div><div class="kpi-value">{len(panels_df)}</div></div>',
+                    unsafe_allow_html=True,
+                )
+            with d2:
+                st.markdown(
+                    f'<div class="kpi-card kpi-emerald"><div class="kpi-label">✅ Submitted Panels</div><div class="kpi-value">{submitted_count}</div></div>',
+                    unsafe_allow_html=True,
+                )
+            with d3:
+                st.markdown(
+                    f'<div class="kpi-card kpi-amber"><div class="kpi-label">⏳ Pending Panels</div><div class="kpi-value">{pending_count}</div></div>',
+                    unsafe_allow_html=True,
+                )
+            with d4:
+                st.markdown(
+                    f'<div class="kpi-card kpi-cyan"><div class="kpi-label">🎓 Students Evaluated</div><div class="kpi-value">{evaluated_students} / {total_students}</div></div>',
+                    unsafe_allow_html=True,
+                )
 
             e_col1, e_col2, e_col3 = st.columns(3)
             with e_col1:
@@ -1034,20 +1289,32 @@ with tab_admin:
                     lambda p: "✅ SUBMITTED" if norm_panel(p) in submitted_norms else "⏳ PENDING"
                 )
                 st.dataframe(overview, use_container_width=True, hide_index=True)
-                search_student = st.text_input("Search student by Register Number or Name", key="admin_student_search")
+                search_student = st.text_input(
+                    "Search student by Register Number or Name", key="admin_student_search"
+                )
                 if search_student.strip():
-                    student_results = marks_df[marks_df.apply(
-                        lambda row: search_student.lower() in " ".join(str(v).lower() for v in row.values), axis=1
-                    )]
+                    student_results = marks_df[
+                        marks_df.apply(
+                            lambda row: search_student.lower()
+                            in " ".join(str(v).lower() for v in row.values),
+                            axis=1,
+                        )
+                    ]
                     st.dataframe(student_results, use_container_width=True, hide_index=True)
 
             try:
-                audit_df = _fetch_sheet_raw("Audit_Log", ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"])
+                audit_df = _fetch_sheet_raw(
+                    "Audit_Log", ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"]
+                )
                 if not audit_df.empty:
                     with st.expander("🧾 View Audit Log"):
                         st.dataframe(audit_df.tail(200).iloc[::-1], use_container_width=True, hide_index=True)
-                        st.download_button("Download Audit Log CSV", audit_df.to_csv(index=False).encode("utf-8"),
-                                           file_name="VIT_SCORE_Audit_Log.csv", mime="text/csv")
+                        st.download_button(
+                            "Download Audit Log CSV",
+                            audit_df.to_csv(index=False).encode("utf-8"),
+                            file_name="VIT_SCORE_Audit_Log.csv",
+                            mime="text/csv",
+                        )
             except Exception as audit_error:
                 st.warning(f"Audit log unavailable: {audit_error}")
 
@@ -1065,15 +1332,27 @@ with tab_admin:
                     st.write("")
                     st.write("")
                     if st.button("🔓 Unlock Panel"):
-                        sub_ws = get_or_create_worksheet(ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"])
+                        sub_ws = get_or_create_worksheet(
+                            ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
+                        )
                         values = sub_ws.get_all_values()
                         if values:
                             pidx = values[0].index("Panel_No")
-                            delete_rows = [i + 1 for i, row in enumerate(values[1:], start=1)
-                                           if len(row) > pidx and norm_panel(row[pidx]) == norm_panel(panel_to_unlock)]
+                            delete_rows = [
+                                i + 1
+                                for i, row in enumerate(values[1:], start=1)
+                                if len(row) > pidx and norm_panel(row[pidx]) == norm_panel(panel_to_unlock)
+                            ]
                             for row_num in reversed(delete_rows):
                                 sub_ws.delete_rows(row_num)
-                        append_audit(ss, "PANEL_UNLOCKED", admin_u, norm_panel(panel_to_unlock), "", "Admin reopened panel")
+                        append_audit(
+                            ss,
+                            "PANEL_UNLOCKED",
+                            admin_actor,
+                            norm_panel(panel_to_unlock),
+                            "",
+                            "Admin reopened panel",
+                        )
                         st.cache_data.clear()
                         st.success(f"Panel {panel_to_unlock} unlocked.")
                         st.rerun()
