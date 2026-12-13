@@ -130,7 +130,7 @@ def get_or_create_worksheet(spreadsheet, title, headers):
     ws = find_worksheet(spreadsheet, title)
     if ws is None:
         ws = spreadsheet.add_worksheet(title=title, rows=2000, cols=max(20, len(headers) + 5))
-        ws.append_row(headers)
+        ws.append_row(headers, value_input_option="RAW")
     return ws
 
 
@@ -151,18 +151,19 @@ def read_sheet_df(spreadsheet, title, default_cols):
 
 
 def overwrite_sheet_df(spreadsheet, title, df):
+    """Clears the worksheet and writes values in RAW mode so Google Sheets never adds leading apostrophes."""
     headers = list(df.columns)
     ws = get_or_create_worksheet(spreadsheet, title, headers)
     ws.clear()
     rows = [headers] + df.fillna("").astype(str).values.tolist()
-    ws.update("A1", rows)
+    ws.update(values=rows, range_name="A1", value_input_option="RAW")
 
 
 # ---------------------------------------------------------
 # 3. NORMALIZATION, SCHEDULE PDF & CRITERIA PARSERS
 # ---------------------------------------------------------
 def extract_username(email_or_text):
-    text = str(email_or_text).strip().lower()
+    text = str(email_or_text).lstrip("'").strip().lower()
     m = re.search(r"([a-z0-9._-]+)@vit\.ac\.in", text)
     if m:
         return m.group(1)
@@ -170,8 +171,9 @@ def extract_username(email_or_text):
 
 
 def norm_panel(val):
-    """Normalizes '1', '1.0', '01', 'P1', 'P01', 'PANEL-1', 'Panel 1' -> '1'."""
-    s = re.sub(r"\.0+$", "", str(val).strip().upper())
+    """Normalizes \"'1\", '1', '1.0', '01', 'P1', 'P01', 'PANEL-1', 'Panel 1' -> '1'."""
+    s = str(val).lstrip("'").strip().upper()
+    s = re.sub(r"\.0+$", "", s)
     s = re.sub(r"[^A-Z0-9]", "", s)
     s = re.sub(r"^PANEL", "", s)
     s = re.sub(r"^P0*", "", s)
@@ -417,8 +419,7 @@ with tab_panel:
                     f"First 5 sheet rows: {panels_df[['Panel_Norm', 'User_Clean']].head(5).to_dict('records')}"
                 )
             else:
-                official_panel_no = str(matched_panel.iloc[0]["Panel_No"]).strip().upper()
-                official_panel_norm = norm_panel(official_panel_no)
+                official_panel_no = norm_panel(matched_panel.iloc[0]["Panel_No"])
                 incharge_name = str(matched_panel.iloc[0]["Incharge_Name"]).strip()
                 st.success(
                     f"Authenticated: Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}**"
@@ -426,7 +427,7 @@ with tab_panel:
 
                 is_locked = (
                     not submitted_df.empty
-                    and (submitted_df["Panel_No"].apply(norm_panel) == official_panel_norm).any()
+                    and (submitted_df["Panel_No"].apply(norm_panel) == official_panel_no).any()
                 )
                 if is_locked:
                     st.warning(
@@ -434,7 +435,7 @@ with tab_panel:
                     )
 
                 panel_students = students_df[
-                    students_df["Panel_No"].apply(norm_panel) == official_panel_norm
+                    students_df["Panel_No"].apply(norm_panel) == official_panel_no
                 ].copy()
 
                 if panel_students.empty:
@@ -621,11 +622,33 @@ with tab_admin:
                     "2. Upload Evaluation Criteria (Excel/CSV)", type=["xlsx", "xls", "csv"]
                 )
 
-            if st.button("💾 Parse & Save Schedule + Criteria to Google Sheets", type="primary"):
+            act_col1, act_col2 = st.columns([2, 1])
+            with act_col1:
+                save_btn = st.button(
+                    "💾 Parse & Save Schedule + Criteria to Google Sheets",
+                    type="primary",
+                    use_container_width=True,
+                )
+            with act_col2:
+                reset_btn = st.button(
+                    "🗑️ Reset / Clear All Google Sheet Tabs",
+                    use_container_width=True,
+                )
+
+            if reset_btn:
+                with st.spinner("Clearing all Google Sheet tabs..."):
+                    for tname in ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks"]:
+                        ws = find_worksheet(ss, tname)
+                        if ws is not None:
+                            ws.clear()
+                st.success("All tabs cleared! Upload your Schedule PDF and Criteria file above.")
+                st.rerun()
+
+            if save_btn:
                 if pdf_file is None or crit_file is None:
                     st.warning("Please upload both the Panel Schedule PDF and Evaluation Criteria file.")
                 else:
-                    with st.spinner("Parsing files and updating Google Sheets..."):
+                    with st.spinner("Parsing files and overwriting Google Sheets..."):
                         panels_df, students_df = parse_schedule_pdf(pdf_file.read())
                         criteria_df = parse_criteria_file(crit_file)
 
@@ -707,6 +730,7 @@ with tab_admin:
             if not panels_df.empty:
                 st.markdown("#### Panel Submission Overview")
                 overview = panels_df[["Panel_No", "Incharge_Name", "Incharge_Username"]].copy()
+                overview["Panel_No"] = overview["Panel_No"].apply(norm_panel)
                 overview["Submission_Status"] = overview["Panel_No"].apply(
                     lambda p: "✅ SUBMITTED" if norm_panel(p) in submitted_norms else "⏳ PENDING"
                 )
@@ -714,7 +738,9 @@ with tab_admin:
 
             if submitted_norms:
                 st.markdown("#### Unlock a Submitted Panel")
-                submitted_labels = sorted(submitted_df["Panel_No"].astype(str).str.upper().unique().tolist())
+                submitted_labels = sorted(
+                    {norm_panel(p) for p in submitted_df["Panel_No"].tolist() if str(p).strip()}
+                )
                 u_p1, u_p2 = st.columns([3, 1])
                 with u_p1:
                     panel_to_unlock = st.selectbox(
