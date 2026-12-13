@@ -7,11 +7,20 @@ GOOGLE_SHEET_ID = "your_google_sheet_id"
 ADMIN_USER = "your_admin_username"
 ADMIN_PASS = "use-a-long-unique-password"
 
+# SMTP Settings for Faculty Email OTP Verification
+SMTP_SERVER = "smtp.gmail.com"
+SMTP_PORT = 587
+SMTP_EMAIL = "your-sender-email@gmail.com"
+SMTP_PASSWORD = "your-16-char-app-password"
+
 Share the Google Sheet with the service-account email as Editor.
 """
 import io
 import re
 import time
+import secrets
+import smtplib
+from email.message import EmailMessage
 from datetime import datetime
 import hashlib
 import pandas as pd
@@ -146,6 +155,17 @@ st.markdown(
         color: #92400e !important;
         font-size: 1.18rem !important;
         font-weight: 800 !important;
+    }
+
+    /* OTP Box */
+    .otp-banner {
+        background: linear-gradient(120deg, #eff6ff 0%, #f5f3ff 100%);
+        border: 2px solid #8b5cf6;
+        border-radius: 14px;
+        padding: 14px 18px;
+        margin: 10px 0 14px 0;
+        font-weight: 700;
+        color: #3b0764 !important;
     }
 
     /* Vibrant Total Score Pills */
@@ -299,7 +319,7 @@ st.markdown(
         border-radius: 14px !important;
     }
 
-    /* Secondary Buttons (Save Student, Refresh, Downloads) */
+    /* Secondary Buttons */
     [data-testid="stFileUploaderDropzone"] button,
     button[kind="secondary"],
     [data-testid="stDownloadButton"] button {
@@ -325,7 +345,7 @@ st.markdown(
         box-shadow: 0 6px 14px rgba(37, 99, 235, 0.3) !important;
     }
 
-    /* Primary Action Buttons (Load Panel, Final Submit, Parse & Save) */
+    /* Primary Action Buttons */
     button[kind="primary"] {
         background: linear-gradient(120deg, #e11d48 0%, #db2777 50%, #9333ea 100%) !important;
         color: #ffffff !important;
@@ -364,12 +384,47 @@ st.markdown(
 )
 
 # ---------------------------------------------------------
-# 2. GOOGLE SHEETS CONNECTION, RETRY & CACHING HELPERS
+# 2. EMAIL OTP, GOOGLE SHEETS CONNECTION & CACHING HELPERS
 # ---------------------------------------------------------
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
 ]
+
+
+def send_otp_email(recipient_email: str, panel_no: str, otp_code: str):
+    """Sends a 6-digit verification OTP to the faculty member's @vit.ac.in email."""
+    smtp_server = st.secrets.get("SMTP_SERVER", "smtp.gmail.com")
+    smtp_port = int(st.secrets.get("SMTP_PORT", 587))
+    sender_email = st.secrets.get("SMTP_EMAIL", "")
+    sender_password = st.secrets.get("SMTP_PASSWORD", "")
+
+    if not sender_email or not sender_password:
+        raise RuntimeError(
+            "SMTP email secrets (SMTP_EMAIL and SMTP_PASSWORD) are not configured in Streamlit secrets."
+        )
+
+    msg = EmailMessage()
+    msg["Subject"] = f"VIT SCORE OTP: {otp_code} (Panel {panel_no} Verification)"
+    msg["From"] = f"VIT SCORE Portal <{sender_email}>"
+    msg["To"] = recipient_email
+    msg.set_content(
+        f"Dear Panel In-charge,\n\n"
+        f"Your One-Time Password (OTP) to access Panel {panel_no} on the VIT SCORE Project Review Evaluation Portal is:\n\n"
+        f"    {otp_code}\n\n"
+        f"This OTP is valid for 5 minutes. Do not share this code with anyone.\n\n"
+        f"Regards,\nVIT SCORE Evaluation System"
+    )
+
+    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
+        server.starttls()
+        server.login(sender_email, sender_password)
+        server.send_message(msg)
+
+
+def hash_otp(otp: str, panel_no: str, username: str) -> str:
+    salted = f"{panel_no}:{username}:{otp}".encode("utf-8")
+    return hashlib.sha256(salted).hexdigest()
 
 
 @st.cache_resource
@@ -428,18 +483,15 @@ def _fetch_sheet_raw(title, default_cols):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def read_static_sheet(title, default_cols):
-    """Caches Panels, Students, and Criteria for 5 minutes to prevent 429 quota limits."""
     return _fetch_sheet_raw(title, list(default_cols))
 
 
 @st.cache_data(ttl=30, show_spinner=False)
 def read_live_sheet(title, default_cols):
-    """Caches Marks_Store and Submitted_Marks for 30s; cleared immediately on every save."""
     return _fetch_sheet_raw(title, list(default_cols))
 
 
 def overwrite_sheet_df(spreadsheet, title, df):
-    """Replace a master/configuration tab. Never use this for individual mark saves."""
     headers = list(df.columns)
     ws = get_or_create_worksheet(spreadsheet, title, headers)
 
@@ -453,7 +505,6 @@ def overwrite_sheet_df(spreadsheet, title, df):
 
 
 def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
-    """Update one matching row or append one row; avoids whole-tab clear/rewrite."""
     ws = get_or_create_worksheet(spreadsheet, title, headers)
 
     def _op():
@@ -494,7 +545,6 @@ def append_audit(spreadsheet, action, actor, panel="", reg_no="", details=""):
 
 
 def make_backup_workbook(spreadsheet):
-    """Return an in-memory Excel backup of all operational tabs."""
     names = ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks", "Audit_Log"]
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
@@ -525,7 +575,6 @@ def extract_username(email_or_text):
 
 
 def norm_panel(val):
-    """Normalizes \"'1\", '1', '1.0', '01', 'P1', 'P01', 'PANEL-1', 'Panel 1' -> '1'."""
     s = str(val).lstrip("'").strip().upper()
     s = re.sub(r"\.0+$", "", s)
     s = re.sub(r"[^A-Z0-9]", "", s)
@@ -698,13 +747,29 @@ def parse_criteria_file(uploaded_file):
     return pd.DataFrame(rows)
 
 
+def clear_panel_auth_state():
+    for k in [
+        "active_panel",
+        "active_user",
+        "panel_login_at",
+        "otp_pending_panel",
+        "otp_pending_user",
+        "otp_pending_email",
+        "otp_hash",
+        "otp_expires_at",
+        "otp_sent_at",
+        "otp_attempts",
+    ]:
+        st.session_state.pop(k, None)
+
+
 # ---------------------------------------------------------
 # 4. HEADER BANNER & TABS
 # ---------------------------------------------------------
 st.markdown(
     """
     <div class="banner-box">
-        <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • EVALUATION SUITE</div>
+        <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • OTP-SECURED EVALUATION SUITE</div>
         <h2>🎓 VIT SCORE — PROJECT REVIEW EVALUATION PORTAL</h2>
         <p>School of Computer Science and Engineering &amp; Information Systems • Automated Panel Mark Submission</p>
     </div>
@@ -717,47 +782,144 @@ tab_panel, tab_admin = st.tabs(
 )
 
 # ---------------------------------------------------------
-# 5. TAB 1: PANEL IN-CHARGE MARK ENTRY
+# 5. TAB 1: PANEL IN-CHARGE MARK ENTRY (WITH OTP VERIFICATION)
 # ---------------------------------------------------------
 with tab_panel:
-    st.markdown(
-        '<div class="section-card"><h3>🔑 Panel In-charge Authentication</h3></div>',
-        unsafe_allow_html=True,
-    )
-    col1, col2, col3 = st.columns([2, 2, 1])
-    with col1:
-        panel_input = st.text_input("Panel Number (e.g., P1 or 1)", key="panel_no_input").strip().upper()
-    with col2:
-        user_input = st.text_input(
-            "VIT Email Username (part before @vit.ac.in)", key="faculty_user_input"
-        ).strip().lower()
-    with col3:
-        st.write("")
-        st.write("")
-        load_panel_btn = st.button("🚀 Load Panel", type="primary", use_container_width=True)
-
-    if load_panel_btn:
-        if not panel_input or not user_input:
-            st.error("Enter both Panel Number and VIT username.")
-        elif "@" in user_input and not user_input.lower().endswith("@vit.ac.in"):
-            st.error("Use your official @vit.ac.in email address or its username.")
-        else:
-            st.session_state["active_panel"] = panel_input
-            st.session_state["active_user"] = extract_username(user_input)
-            st.session_state["panel_login_at"] = time.time()
-
+    # Auto-expire active panel session after 30 minutes
     if st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
-        st.session_state.pop("active_panel", None)
-        st.session_state.pop("active_user", None)
-        st.warning("Panel session expired after 30 minutes. Please load your panel again.")
+        clear_panel_auth_state()
+        st.warning("Panel session expired after 30 minutes. Please verify via OTP again.")
 
     active_panel = st.session_state.get("active_panel", "")
     active_user = st.session_state.get("active_user", "")
+
+    if not (active_panel and active_user):
+        st.markdown(
+            '<div class="section-card"><h3>🔑 Panel In-charge OTP Authentication</h3></div>',
+            unsafe_allow_html=True,
+        )
+        col1, col2, col3 = st.columns([2, 2, 1])
+        with col1:
+            panel_input = st.text_input("Panel Number (e.g., P1 or 1)", key="panel_no_input").strip().upper()
+        with col2:
+            user_input = st.text_input(
+                "VIT Email Username (part before @vit.ac.in)", key="faculty_user_input"
+            ).strip().lower()
+        with col3:
+            st.write("")
+            st.write("")
+            send_otp_btn = st.button("📧 Send OTP", type="primary", use_container_width=True)
+
+        if send_otp_btn:
+            if not panel_input or not user_input:
+                st.error("Enter both Panel Number and VIT username.")
+            elif "@" in user_input and not user_input.lower().endswith("@vit.ac.in"):
+                st.error("Use your official @vit.ac.in email address or its username.")
+            else:
+                try:
+                    panels_df = read_static_sheet(
+                        "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
+                    )
+                    if panels_df.empty:
+                        st.error("No panels found in Google Sheets. Please ask Admin to upload the Panel Schedule PDF.")
+                    else:
+                        clean_user = extract_username(user_input)
+                        clean_panel = norm_panel(panel_input)
+                        panels_df["Panel_Norm"] = panels_df["Panel_No"].apply(norm_panel)
+                        panels_df["User_Clean"] = panels_df["Incharge_Username"].apply(extract_username)
+
+                        matched = panels_df[
+                            (panels_df["Panel_Norm"] == clean_panel)
+                            & (panels_df["User_Clean"] == clean_user)
+                        ]
+                        if matched.empty:
+                            st.error("Invalid Panel Number or VIT Username. Check your assigned Panel Number and @vit.ac.in ID.")
+                        else:
+                            recipient = f"{clean_user}@vit.ac.in"
+                            otp_code = f"{secrets.randbelow(1000000):06d}"
+                            with st.spinner(f"Sending 6-digit OTP to {recipient}..."):
+                                send_otp_email(recipient, clean_panel, otp_code)
+
+                            st.session_state["otp_pending_panel"] = clean_panel
+                            st.session_state["otp_pending_user"] = clean_user
+                            st.session_state["otp_pending_email"] = recipient
+                            st.session_state["otp_hash"] = hash_otp(otp_code, clean_panel, clean_user)
+                            st.session_state["otp_expires_at"] = time.time() + 300  # 5 minutes
+                            st.session_state["otp_sent_at"] = time.time()
+                            st.session_state["otp_attempts"] = 0
+                            st.success(f"✅ A 6-digit OTP has been sent to **{recipient}** (valid for 5 minutes).")
+                except Exception as e:
+                    st.error(f"Failed to send OTP: {e}")
+
+        # Step 2: Enter & Verify OTP
+        if st.session_state.get("otp_hash"):
+            pending_email = st.session_state.get("otp_pending_email", "")
+            pending_panel = st.session_state.get("otp_pending_panel", "")
+            pending_user = st.session_state.get("otp_pending_user", "")
+
+            st.markdown(
+                f'<div class="otp-banner">📩 Enter the 6-digit OTP sent to <b>{pending_email}</b> for Panel <b>{pending_panel}</b></div>',
+                unsafe_allow_html=True,
+            )
+
+            o_col1, o_col2, o_col3 = st.columns([2, 1, 1])
+            with o_col1:
+                entered_otp = st.text_input(
+                    "6-Digit Verification OTP", max_chars=6, placeholder="e.g., 482910", key="otp_code_input"
+                ).strip()
+            with o_col2:
+                st.write("")
+                st.write("")
+                verify_otp_btn = st.button("🔓 Verify & Load Panel", type="primary", use_container_width=True)
+            with o_col3:
+                st.write("")
+                st.write("")
+                resend_btn = st.button("🔄 Resend OTP", use_container_width=True)
+
+            if resend_btn:
+                elapsed = time.time() - st.session_state.get("otp_sent_at", 0)
+                if elapsed < 30:
+                    st.warning(f"Please wait {int(30 - elapsed)}s before requesting a new OTP.")
+                else:
+                    try:
+                        new_otp = f"{secrets.randbelow(1000000):06d}"
+                        with st.spinner(f"Resending OTP to {pending_email}..."):
+                            send_otp_email(pending_email, pending_panel, new_otp)
+                        st.session_state["otp_hash"] = hash_otp(new_otp, pending_panel, pending_user)
+                        st.session_state["otp_expires_at"] = time.time() + 300
+                        st.session_state["otp_sent_at"] = time.time()
+                        st.session_state["otp_attempts"] = 0
+                        st.success(f"✅ New OTP sent to **{pending_email}**.")
+                    except Exception as e:
+                        st.error(f"Could not resend OTP: {e}")
+
+            if verify_otp_btn:
+                if time.time() > st.session_state.get("otp_expires_at", 0):
+                    st.error("OTP has expired. Please click 'Resend OTP' to get a new code.")
+                elif st.session_state.get("otp_attempts", 0) >= 5:
+                    st.error("Too many incorrect OTP attempts. Please request a new OTP.")
+                elif not entered_otp or len(entered_otp) != 6 or not entered_otp.isdigit():
+                    st.error("Please enter a valid 6-digit numeric OTP.")
+                else:
+                    expected_hash = st.session_state.get("otp_hash", "")
+                    actual_hash = hash_otp(entered_otp, pending_panel, pending_user)
+                    if secrets.compare_digest(expected_hash, actual_hash):
+                        st.session_state["active_panel"] = pending_panel
+                        st.session_state["active_user"] = pending_user
+                        st.session_state["panel_login_at"] = time.time()
+                        # Clear temporary OTP keys
+                        for k in ["otp_hash", "otp_expires_at", "otp_sent_at", "otp_attempts", "otp_pending_panel", "otp_pending_user", "otp_pending_email"]:
+                            st.session_state.pop(k, None)
+                        st.rerun()
+                    else:
+                        st.session_state["otp_attempts"] = st.session_state.get("otp_attempts", 0) + 1
+                        remaining = max(0, 5 - st.session_state["otp_attempts"])
+                        st.error(f"❌ Incorrect OTP. {remaining} attempt(s) remaining.")
+
+    # Authenticated Panel Workspace
     if active_panel and active_user:
         if st.button("🚪 Logout from Panel", key="panel_logout"):
-            st.session_state.pop("active_panel", None)
-            st.session_state.pop("active_user", None)
-            st.session_state.pop("panel_login_at", None)
+            clear_panel_auth_state()
             st.rerun()
         try:
             ss = get_spreadsheet()
@@ -787,14 +949,12 @@ with tab_panel:
             ]
 
             if matched_panel.empty:
-                st.error(
-                    "Invalid Panel Number or VIT Username. Please verify your assigned Panel Number and @vit.ac.in username."
-                )
+                st.error("Panel assignment could not be verified.")
             else:
                 official_panel_no = norm_panel(matched_panel.iloc[0]["Panel_No"])
                 incharge_name = str(matched_panel.iloc[0]["Incharge_Name"]).strip()
                 st.success(
-                    f"✅ Authenticated: Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}**"
+                    f"✅ OTP Verified | Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}** (`{active_user}@vit.ac.in`)"
                 )
 
                 is_locked = (
