@@ -157,6 +157,30 @@ st.markdown(
         font-weight: 800 !important;
     }
 
+    /* Project Type Pill inside Student Card */
+    .ptype-pill-inhouse {
+        display: inline-block;
+        background: #dbeafe;
+        color: #1e3a8a !important;
+        border: 1px solid #93c5fd;
+        padding: 3px 12px;
+        border-radius: 999px;
+        font-size: 0.82rem !important;
+        font-weight: 800 !important;
+        margin-bottom: 8px;
+    }
+    .ptype-pill-offcampus {
+        display: inline-block;
+        background: #ccfbf1;
+        color: #115e59 !important;
+        border: 1px solid #5eead4;
+        padding: 3px 12px;
+        border-radius: 999px;
+        font-size: 0.82rem !important;
+        font-weight: 800 !important;
+        margin-bottom: 8px;
+    }
+
     /* OTP Box */
     .otp-banner {
         background: linear-gradient(120deg, #eff6ff 0%, #f5f3ff 100%);
@@ -391,6 +415,9 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive",
 ]
 
+TYPE_INHOUSE = "In-House"
+TYPE_OFFCAMPUS = "Off-Campus Internship"
+
 
 def send_otp_email(recipient_email: str, panel_no: str, otp_code: str):
     """Sends a 6-digit verification OTP to the faculty member's @vit.ac.in email."""
@@ -564,7 +591,7 @@ def make_backup_workbook(spreadsheet):
 
 
 # ---------------------------------------------------------
-# 3. NORMALIZATION, SCHEDULE PDF & CRITERIA PARSERS
+# 3. NORMALIZATION, SCHEDULE PDF & TWO-SHEET CRITERIA PARSERS
 # ---------------------------------------------------------
 def extract_username(email_or_text):
     text = str(email_or_text).lstrip("'").strip().lower()
@@ -581,6 +608,31 @@ def norm_panel(val):
     s = re.sub(r"^PANEL", "", s)
     s = re.sub(r"^P0*", "", s)
     return s.lstrip("0") or "0"
+
+
+def normalize_project_type(val) -> str:
+    """Canonicalize Project Type or Sheet Name into 'In-House' or 'Off-Campus Internship'."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return TYPE_INHOUSE
+    s = str(val).strip()
+    if not s or s.lower() == "nan":
+        return TYPE_INHOUSE
+    norm = re.sub(r"[^a-z]", "", s.lower())
+    if any(k in norm for k in ("offcampus", "internship", "offsite")):
+        return TYPE_OFFCAMPUS
+    if any(k in norm for k in ("inhouse", "internal")):
+        return TYPE_INHOUSE
+    return s
+
+
+def detect_project_type_in_text(text: str):
+    """Detect whether text explicitly mentions Off-Campus Internship or In-House."""
+    norm = re.sub(r"[^a-z]", "", str(text).lower())
+    if "offcampus" in norm or "offcampusinternship" in norm or "internship" in norm:
+        return TYPE_OFFCAMPUS
+    if "inhouse" in norm:
+        return TYPE_INHOUSE
+    return None
 
 
 IGNORED_PANEL_TOKENS = {
@@ -602,6 +654,7 @@ def parse_schedule_pdf(pdf_bytes):
     current_incharge_user = ""
     current_venue = ""
     current_slot = ""
+    current_panel_type = TYPE_INHOUSE
 
     reg_pattern = re.compile(r"\b(2[0-9][A-Z]{2,4}[0-9]{4})\b", re.IGNORECASE)
     email_pattern = re.compile(r"([a-zA-Z0-9._-]+@vit\.ac\.in)", re.IGNORECASE)
@@ -616,6 +669,9 @@ def parse_schedule_pdf(pdf_bytes):
                     cand = pm.group(1).strip().upper()
                     if cand not in IGNORED_PANEL_TOKENS:
                         current_panel = norm_panel(cand)
+                detected_line_type = detect_project_type_in_text(line)
+                if detected_line_type:
+                    current_panel_type = detected_line_type
                 em = email_pattern.search(line)
                 if em:
                     current_incharge_user = extract_username(em.group(1))
@@ -641,6 +697,11 @@ def parse_schedule_pdf(pdf_bytes):
                         cand = pm.group(1).strip().upper()
                         if cand not in IGNORED_PANEL_TOKENS:
                             current_panel = norm_panel(cand)
+
+                    if not reg_pattern.search(joined):
+                        banner_type = detect_project_type_in_text(joined)
+                        if banner_type:
+                            current_panel_type = banner_type
 
                     em = email_pattern.search(joined)
                     if em:
@@ -680,6 +741,14 @@ def parse_schedule_pdf(pdf_bytes):
                                 "Slot": current_slot,
                             }
 
+                        # Detect Project Type from row cell or fallback to panel banner type
+                        row_proj_type = current_panel_type
+                        for c in cells:
+                            c_type = detect_project_type_in_text(c)
+                            if c_type and len(c) <= 35:
+                                row_proj_type = c_type
+                                break
+
                         non_reg_cells = [
                             c
                             for c in cells
@@ -687,16 +756,19 @@ def parse_schedule_pdf(pdf_bytes):
                             and reg_no not in c.upper()
                             and not c.isdigit()
                             and "@vit.ac.in" not in c.lower()
+                            and not (detect_project_type_in_text(c) and len(c) <= 35)
                         ]
                         student_name = non_reg_cells[0] if len(non_reg_cells) >= 1 else ""
                         project_title = non_reg_cells[1] if len(non_reg_cells) >= 2 else ""
-                        guide_name = non_reg_cells[2] if len(non_reg_cells) >= 3 else ""
+                        # If Domain cell is present before Guide Name, pick last cell as Guide Name
+                        guide_name = non_reg_cells[-1] if len(non_reg_cells) >= 3 else ""
 
                         students_rows.append(
                             {
                                 "Panel_No": row_panel,
                                 "Reg_No": reg_no,
                                 "Student_Name": student_name,
+                                "Project_Type": normalize_project_type(row_proj_type),
                                 "Project_Title": project_title,
                                 "Guide_Name": guide_name,
                             }
@@ -711,40 +783,108 @@ def parse_schedule_pdf(pdf_bytes):
     students_df = pd.DataFrame(students_rows).drop_duplicates(subset=["Reg_No"])
     if students_df.empty:
         students_df = pd.DataFrame(
-            columns=["Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name"]
+            columns=["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_Name"]
         )
 
     return panels_df, students_df
 
 
-def parse_criteria_file(uploaded_file):
-    name = uploaded_file.name.lower()
-    if name.endswith(".csv"):
-        raw = pd.read_csv(uploaded_file)
-    else:
-        raw = pd.read_excel(uploaded_file)
-
+def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: str) -> list[dict]:
+    """Parse one criteria sheet DataFrame into normalized criterion records."""
+    raw = raw.dropna(how="all").reset_index(drop=True)
+    if raw.empty:
+        return []
     raw.columns = [str(c).strip() for c in raw.columns]
     crit_col = raw.columns[0]
     max_col = raw.columns[1] if len(raw.columns) > 1 else None
 
     rows = []
-    for idx, r in raw.iterrows():
+    seq = 1
+    for _, r in raw.iterrows():
         cname = str(r[crit_col]).strip()
-        if not cname or cname.lower() in {"nan", "total"}:
+        if not cname or cname.lower() in {"nan", "total", "grand total"}:
             continue
         try:
-            mval = float(r[max_col]) if max_col is not None else 10.0
+            mval = float(r[max_col]) if max_col is not None and pd.notna(r[max_col]) else 10.0
         except Exception:
             mval = 10.0
         rows.append(
             {
-                "Criterion_ID": f"C{idx + 1}",
+                "Project_Type": project_type,
+                "Criterion_ID": f"{id_prefix}{seq}",
                 "Criterion_Name": cname,
                 "Max_Marks": mval,
             }
         )
-    return pd.DataFrame(rows)
+        seq += 1
+    return rows
+
+
+def parse_criteria_file(uploaded_file) -> pd.DataFrame:
+    """
+    Parse an Excel workbook with two sheets ('In-House' and 'Off-Campus Internship').
+    Matches sheet names flexibly (e.g., 'In House', 'In-House', 'Off-Campus Internship', 'Off Campus').
+    """
+    name = uploaded_file.name.lower()
+    if name.endswith(".csv"):
+        raise ValueError(
+            "Please upload an Excel (.xlsx / .xls) Criteria file containing two sheets: "
+            "'In-House' and 'Off-Campus Internship'."
+        )
+
+    xls = pd.ExcelFile(uploaded_file)
+    sheet_by_type: dict[str, str] = {}
+
+    for sheet_name in xls.sheet_names:
+        norm = re.sub(r"[^a-z]", "", sheet_name.lower())
+        if any(k in norm for k in ("offcampus", "internship", "offsite")):
+            sheet_by_type[TYPE_OFFCAMPUS] = sheet_name
+        elif any(k in norm for k in ("inhouse", "internal")):
+            sheet_by_type[TYPE_INHOUSE] = sheet_name
+
+    missing_sheets = [t for t in (TYPE_INHOUSE, TYPE_OFFCAMPUS) if t not in sheet_by_type]
+    if missing_sheets:
+        raise ValueError(
+            f"Criteria Excel must contain sheets for both '{TYPE_INHOUSE}' and '{TYPE_OFFCAMPUS}'. "
+            f"Missing: {', '.join(missing_sheets)}. Found sheets: {', '.join(xls.sheet_names)}."
+        )
+
+    all_rows = []
+    inhouse_df = pd.read_excel(xls, sheet_name=sheet_by_type[TYPE_INHOUSE])
+    offcampus_df = pd.read_excel(xls, sheet_name=sheet_by_type[TYPE_OFFCAMPUS])
+
+    all_rows.extend(_parse_single_criteria_df(inhouse_df, TYPE_INHOUSE, "IH_C"))
+    all_rows.extend(_parse_single_criteria_df(offcampus_df, TYPE_OFFCAMPUS, "OC_C"))
+
+    return pd.DataFrame(all_rows, columns=["Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"])
+
+
+def build_criterion_col_label(row) -> str:
+    """Format criterion column header consistently."""
+    return f"{row['Criterion_Name']} (Max {row['Max_Marks']})"
+
+
+def get_all_unique_criterion_cols(criteria_df: pd.DataFrame) -> list[str]:
+    """Return ordered list of unique criterion column names across all project types."""
+    if criteria_df.empty:
+        return []
+    seen = []
+    for _, r in criteria_df.iterrows():
+        col = build_criterion_col_label(r)
+        if col not in seen:
+            seen.append(col)
+    return seen
+
+
+def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.DataFrame:
+    """Filter criteria rows for a specific Project Type ('In-House' or 'Off-Campus Internship')."""
+    if criteria_df.empty:
+        return criteria_df
+    target = normalize_project_type(project_type)
+    if "Project_Type" not in criteria_df.columns or (criteria_df["Project_Type"].astype(str).str.strip() == "").all():
+        return criteria_df.copy()
+    matched = criteria_df[criteria_df["Project_Type"].apply(normalize_project_type) == target].copy()
+    return matched if not matched.empty else criteria_df.copy()
 
 
 def clear_panel_auth_state():
@@ -771,7 +911,7 @@ st.markdown(
     <div class="banner-box">
         <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • OTP-SECURED EVALUATION SUITE</div>
         <h2>🎓 VIT SCORE — PROJECT REVIEW EVALUATION PORTAL</h2>
-        <p>School of Computer Science and Engineering &amp; Information Systems • Automated Panel Mark Submission</p>
+        <p>School of Computer Science and Engineering &amp; Information Systems • Category-Aware Panel Mark Submission</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -785,7 +925,6 @@ tab_panel, tab_admin = st.tabs(
 # 5. TAB 1: PANEL IN-CHARGE MARK ENTRY (WITH OTP VERIFICATION)
 # ---------------------------------------------------------
 with tab_panel:
-    # Auto-expire active panel session after 30 minutes
     if st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
         clear_panel_auth_state()
         st.warning("Panel session expired after 30 minutes. Please verify via OTP again.")
@@ -844,14 +983,13 @@ with tab_panel:
                             st.session_state["otp_pending_user"] = clean_user
                             st.session_state["otp_pending_email"] = recipient
                             st.session_state["otp_hash"] = hash_otp(otp_code, clean_panel, clean_user)
-                            st.session_state["otp_expires_at"] = time.time() + 300  # 5 minutes
+                            st.session_state["otp_expires_at"] = time.time() + 300
                             st.session_state["otp_sent_at"] = time.time()
                             st.session_state["otp_attempts"] = 0
                             st.success(f"✅ A 6-digit OTP has been sent to **{recipient}** (valid for 5 minutes).")
                 except Exception as e:
                     st.error(f"Failed to send OTP: {e}")
 
-        # Step 2: Enter & Verify OTP
         if st.session_state.get("otp_hash"):
             pending_email = st.session_state.get("otp_pending_email", "")
             pending_panel = st.session_state.get("otp_pending_panel", "")
@@ -907,7 +1045,6 @@ with tab_panel:
                         st.session_state["active_panel"] = pending_panel
                         st.session_state["active_user"] = pending_user
                         st.session_state["panel_login_at"] = time.time()
-                        # Clear temporary OTP keys
                         for k in ["otp_hash", "otp_expires_at", "otp_sent_at", "otp_attempts", "otp_pending_panel", "otp_pending_user", "otp_pending_email"]:
                             st.session_state.pop(k, None)
                         st.rerun()
@@ -916,7 +1053,6 @@ with tab_panel:
                         remaining = max(0, 5 - st.session_state["otp_attempts"])
                         st.error(f"❌ Incorrect OTP. {remaining} attempt(s) remaining.")
 
-    # Authenticated Panel Workspace
     if active_panel and active_user:
         if st.button("🚪 Logout from Panel", key="panel_logout"):
             clear_panel_auth_state()
@@ -931,10 +1067,10 @@ with tab_panel:
                 st.stop()
 
             students_df = read_static_sheet(
-                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name")
+                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_Name")
             )
             criteria_df = read_static_sheet(
-                "Criteria", ("Criterion_ID", "Criterion_Name", "Max_Marks")
+                "Criteria", ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
             )
             submitted_df = read_live_sheet(
                 "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
@@ -975,17 +1111,15 @@ with tab_panel:
                 elif criteria_df.empty:
                     st.warning("Evaluation criteria have not been uploaded by Admin yet.")
                 else:
-                    crit_cols = [
-                        f"{r['Criterion_Name']} (Max {r['Max_Marks']})"
-                        for _, r in criteria_df.iterrows()
-                    ]
+                    all_crit_cols = get_all_unique_criterion_cols(criteria_df)
                     base_cols = tuple(
                         [
                             "Panel_No",
                             "Reg_No",
                             "Student_Name",
+                            "Project_Type",
                             "Status",
-                            *crit_cols,
+                            *all_crit_cols,
                             "Total_Marks",
                             "Remarks",
                             "Updated_By",
@@ -995,22 +1129,25 @@ with tab_panel:
                     marks_df = read_live_sheet("Marks_Store", base_cols)
 
                     st.markdown(
-                        '<div class="section-card-teal"><h3>📝 Student Evaluation Entry</h3></div>',
+                        '<div class="section-card-teal"><h3>📝 Student Evaluation Entry (Auto-Loaded by Project Type)</h3></div>',
                         unsafe_allow_html=True,
                     )
                     st.caption(
-                        "Enter numeric marks per criterion (Tab moves left-to-right across A → B → C → D → E), or mark a student Absent (AB). Save each student individually, then click Final Submit at the bottom."
+                        "Criteria automatically adapt to each student's Project Type ('In-House' vs 'Off-Campus Internship'). Save each student individually, then click Final Submit at the bottom."
                     )
 
                     saved_count = 0
-                    crit_records = criteria_df.to_dict("records")
-                    num_cols = min(4, max(1, len(crit_records)))
-                    max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
 
                     for idx, stu in panel_students.iterrows():
                         reg_no = str(stu["Reg_No"]).strip()
                         stu_name = str(stu["Student_Name"]).strip()
                         proj_title = str(stu["Project_Title"]).strip()
+                        stu_proj_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
+
+                        stu_criteria_df = get_criteria_for_type(criteria_df, stu_proj_type)
+                        crit_records = stu_criteria_df.to_dict("records")
+                        num_cols = min(4, max(1, len(crit_records)))
+                        max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
 
                         existing = marks_df[
                             (marks_df["Reg_No"].astype(str).str.strip() == reg_no)
@@ -1028,9 +1165,19 @@ with tab_panel:
                         )
 
                         with st.expander(
-                            f"{status_badge}  |  {reg_no} — {stu_name}  •  {proj_title[:65]}",
+                            f"{status_badge}  |  [{stu_proj_type}]  |  {reg_no} — {stu_name}  •  {proj_title[:55]}",
                             expanded=not bool(prev_row),
                         ):
+                            pill_cls = (
+                                "ptype-pill-offcampus"
+                                if stu_proj_type == TYPE_OFFCAMPUS
+                                else "ptype-pill-inhouse"
+                            )
+                            st.markdown(
+                                f'<div class="{pill_cls}">📂 Rubric Loaded: {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f})</div>',
+                                unsafe_allow_html=True,
+                            )
+
                             is_absent = st.checkbox(
                                 "Mark Student Absent (AB)",
                                 value=(prev_status == "AB"),
@@ -1038,7 +1185,7 @@ with tab_panel:
                                 disabled=is_locked,
                             )
 
-                            entered_scores = {}
+                            entered_scores = {col: "N/A" for col in all_crit_cols}
                             total_val = 0.0
 
                             for row_start in range(0, len(crit_records), num_cols):
@@ -1046,7 +1193,7 @@ with tab_panel:
                                 cols = st.columns(num_cols)
                                 for col_idx, crow in enumerate(row_items):
                                     c_idx = row_start + col_idx
-                                    cname = f"{crow['Criterion_Name']} (Max {crow['Max_Marks']})"
+                                    cname = build_criterion_col_label(crow)
                                     max_m = float(crow["Max_Marks"])
                                     try:
                                         default_m = float(prev_row.get(cname, 0.0))
@@ -1060,7 +1207,7 @@ with tab_panel:
                                             max_value=max_m,
                                             value=min(default_m, max_m),
                                             step=0.5,
-                                            key=f"m_{reg_no}_{c_idx}",
+                                            key=f"m_{reg_no}_{stu_proj_type}_{c_idx}",
                                             disabled=is_locked or is_absent,
                                         )
                                     entered_scores[cname] = "AB" if is_absent else val
@@ -1090,7 +1237,7 @@ with tab_panel:
                                     invalid = []
                                     if not is_absent:
                                         for crow in crit_records:
-                                            cname_check = f"{crow['Criterion_Name']} (Max {crow['Max_Marks']})"
+                                            cname_check = build_criterion_col_label(crow)
                                             score = entered_scores.get(cname_check)
                                             try:
                                                 score_num = float(score)
@@ -1105,6 +1252,7 @@ with tab_panel:
                                             "Panel_No": official_panel_no,
                                             "Reg_No": reg_no,
                                             "Student_Name": stu_name,
+                                            "Project_Type": stu_proj_type,
                                             "Status": "AB" if is_absent else "PRESENT",
                                             **entered_scores,
                                             "Total_Marks": "AB" if is_absent else round(total_val, 2),
@@ -1119,9 +1267,9 @@ with tab_panel:
                                             active_user,
                                             official_panel_no,
                                             reg_no,
-                                            f"Status={new_record['Status']}; Total={new_record['Total_Marks']}",
+                                            f"Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
                                         )
-                                        st.success(f"Saved marks for {reg_no} ({stu_name}).")
+                                        st.success(f"Saved {stu_proj_type} marks for {reg_no} ({stu_name}).")
                                         st.rerun()
 
                     total_stu_count = len(panel_students)
@@ -1234,7 +1382,7 @@ with tab_admin:
             st.success("✅ Admin authenticated and connected to Google Sheets.")
 
             st.markdown(
-                '<div class="section-card-amber"><h3>📂 Schedule &amp; Criteria Configuration</h3></div>',
+                '<div class="section-card-amber"><h3>📂 Schedule &amp; Two-Sheet Criteria Configuration</h3></div>',
                 unsafe_allow_html=True,
             )
 
@@ -1243,7 +1391,8 @@ with tab_admin:
                 pdf_file = st.file_uploader("1. Upload Panel Schedule PDF", type=["pdf"])
             with u_col2:
                 crit_file = st.file_uploader(
-                    "2. Upload Evaluation Criteria (Excel/CSV)", type=["xlsx", "xls", "csv"]
+                    "2. Upload Criteria Excel (Sheets: 'In-House' & 'Off-Campus Internship')",
+                    type=["xlsx", "xls"],
                 )
 
             act_col1, act_col2 = st.columns([2, 1])
@@ -1297,58 +1446,69 @@ with tab_admin:
 
             if save_btn:
                 if pdf_file is None or crit_file is None:
-                    st.warning("Please upload both the Panel Schedule PDF and Evaluation Criteria file.")
+                    st.warning("Please upload both the Panel Schedule PDF and the two-sheet Evaluation Criteria Excel file.")
                 else:
-                    with st.spinner("Parsing files and overwriting Google Sheets..."):
-                        panels_df, students_df = parse_schedule_pdf(pdf_file.read())
-                        criteria_df = parse_criteria_file(crit_file)
-                        if panels_df.empty or students_df.empty or criteria_df.empty:
-                            st.error("Upload cancelled: the PDF or criteria file produced no usable records. Check the source files.")
-                            st.stop()
-                        if students_df["Reg_No"].astype(str).str.strip().duplicated().any():
-                            st.error("Upload cancelled: duplicate Register Numbers were detected in the parsed student list.")
-                            st.stop()
-                        if criteria_df["Criterion_Name"].astype(str).str.strip().duplicated().any():
-                            st.error("Upload cancelled: evaluation criterion names must be unique.")
-                            st.stop()
+                    try:
+                        with st.spinner("Parsing files and overwriting Google Sheets..."):
+                            panels_df, students_df = parse_schedule_pdf(pdf_file.read())
+                            criteria_df = parse_criteria_file(crit_file)
 
-                        overwrite_sheet_df(ss, "Panels", panels_df)
-                        overwrite_sheet_df(ss, "Students", students_df)
-                        overwrite_sheet_df(ss, "Criteria", criteria_df)
+                            inhouse_crit = get_criteria_for_type(criteria_df, TYPE_INHOUSE)
+                            offcampus_crit = get_criteria_for_type(criteria_df, TYPE_OFFCAMPUS)
 
-                        crit_cols = [
-                            f"{r['Criterion_Name']} (Max {r['Max_Marks']})"
-                            for _, r in criteria_df.iterrows()
-                        ]
-                        marks_headers = [
-                            "Panel_No",
-                            "Reg_No",
-                            "Student_Name",
-                            "Status",
-                            *crit_cols,
-                            "Total_Marks",
-                            "Remarks",
-                            "Updated_By",
-                            "Updated_At",
-                        ]
-                        get_or_create_worksheet(ss, "Marks_Store", marks_headers)
-                        get_or_create_worksheet(
-                            ss,
-                            "Submitted_Marks",
-                            ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
+                            if panels_df.empty or students_df.empty or inhouse_crit.empty or offcampus_crit.empty:
+                                st.error(
+                                    "Upload cancelled: ensure the PDF has panels/students and BOTH criteria sheets "
+                                    "('In-House' and 'Off-Campus Internship') contain valid criteria rows."
+                                )
+                                st.stop()
+                            if students_df["Reg_No"].astype(str).str.strip().duplicated().any():
+                                st.error("Upload cancelled: duplicate Register Numbers were detected in the parsed student list.")
+                                st.stop()
+                            for ptype_label, sub_crit in ((TYPE_INHOUSE, inhouse_crit), (TYPE_OFFCAMPUS, offcampus_crit)):
+                                if sub_crit["Criterion_Name"].astype(str).str.strip().duplicated().any():
+                                    st.error(f"Upload cancelled: criterion names inside '{ptype_label}' sheet must be unique.")
+                                    st.stop()
+
+                            overwrite_sheet_df(ss, "Panels", panels_df)
+                            overwrite_sheet_df(ss, "Students", students_df)
+                            overwrite_sheet_df(ss, "Criteria", criteria_df)
+
+                            all_crit_cols = get_all_unique_criterion_cols(criteria_df)
+                            marks_headers = [
+                                "Panel_No",
+                                "Reg_No",
+                                "Student_Name",
+                                "Project_Type",
+                                "Status",
+                                *all_crit_cols,
+                                "Total_Marks",
+                                "Remarks",
+                                "Updated_By",
+                                "Updated_At",
+                            ]
+                            get_or_create_worksheet(ss, "Marks_Store", marks_headers)
+                            get_or_create_worksheet(
+                                ss,
+                                "Submitted_Marks",
+                                ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
+                            )
+                            append_audit(
+                                ss,
+                                "MASTER_DATA_UPLOADED",
+                                admin_actor,
+                                "",
+                                "",
+                                f"Panels={len(panels_df)}, Students={len(students_df)}, "
+                                f"InHouseCriteria={len(inhouse_crit)}, OffCampusCriteria={len(offcampus_crit)}",
+                            )
+
+                        st.success(
+                            f"Saved {len(panels_df)} Panels, {len(students_df)} Students, "
+                            f"{len(inhouse_crit)} In-House Criteria, and {len(offcampus_crit)} Off-Campus Internship Criteria!"
                         )
-                        append_audit(
-                            ss,
-                            "MASTER_DATA_UPLOADED",
-                            admin_actor,
-                            "",
-                            "",
-                            f"Panels={len(panels_df)}, Students={len(students_df)}, Criteria={len(criteria_df)}",
-                        )
-
-                    st.success(
-                        f"Saved {len(panels_df)} Panels, {len(students_df)} Students, and {len(criteria_df)} Criteria to Google Sheets!"
-                    )
+                    except Exception as parse_err:
+                        st.error(f"Upload failed: {parse_err}")
 
             st.markdown(
                 '<div class="section-card-teal"><h3>📊 Master Exports &amp; Panel Control</h3></div>',
@@ -1358,11 +1518,14 @@ with tab_admin:
             panels_df = read_static_sheet(
                 "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
             )
+            criteria_master = read_static_sheet(
+                "Criteria", ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
+            )
             submitted_df = read_live_sheet(
                 "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
             )
             marks_df = read_live_sheet(
-                "Marks_Store", ("Panel_No", "Reg_No", "Student_Name", "Total_Marks")
+                "Marks_Store", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks")
             )
 
             submitted_norms = set(submitted_df["Panel_No"].apply(norm_panel).tolist())
@@ -1371,7 +1534,7 @@ with tab_admin:
             ]
 
             students_master = read_static_sheet(
-                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Title", "Guide_Name")
+                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_Name")
             )
             total_students = len(students_master)
             evaluated_students = (
@@ -1416,6 +1579,22 @@ with tab_admin:
                 excel_buf = io.BytesIO()
                 with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
                     marks_df.to_excel(writer, index=False, sheet_name="Master_Marks")
+
+                    # Dedicated clean export sheets per Project Type with only relevant criteria columns
+                    if not marks_df.empty and "Project_Type" in marks_df.columns and not criteria_master.empty:
+                        for ptype, sheet_title in ((TYPE_INHOUSE, "In_House_Marks"), (TYPE_OFFCAMPUS, "Off_Campus_Marks")):
+                            sub_df = marks_df[marks_df["Project_Type"].apply(normalize_project_type) == ptype].copy()
+                            type_crit_cols = [
+                                build_criterion_col_label(r)
+                                for _, r in get_criteria_for_type(criteria_master, ptype).iterrows()
+                            ]
+                            keep_cols = [
+                                c
+                                for c in ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", *type_crit_cols, "Total_Marks", "Remarks", "Updated_By", "Updated_At"]
+                                if c in sub_df.columns
+                            ]
+                            sub_df[keep_cols].to_excel(writer, index=False, sheet_name=sheet_title)
+
                     submitted_df.to_excel(writer, index=False, sheet_name="Submitted_Panels")
                     pending_df.to_excel(writer, index=False, sheet_name="Pending_Panels")
                 st.download_button(
