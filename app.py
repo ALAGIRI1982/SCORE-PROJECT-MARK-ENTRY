@@ -481,7 +481,7 @@ def get_or_create_worksheet(spreadsheet, title, headers):
             return spreadsheet.worksheet(title)
         except WorksheetNotFound:
             ws = spreadsheet.add_worksheet(title=title, rows=2000, cols=max(20, len(headers) + 5))
-            ws.append_row(headers, value_input_option="RAW")
+            ws.append_row(headers, value_input_option="USER_ENTERED")
             return ws
 
     return run_with_retry(_op)
@@ -525,7 +525,7 @@ def overwrite_sheet_df(spreadsheet, title, df):
     def _op():
         ws.clear()
         rows = [headers] + df.fillna("").astype(str).values.tolist()
-        ws.update(values=rows, range_name="A1", value_input_option="RAW")
+        ws.update(values=rows, range_name="A1", value_input_option="USER_ENTERED")
 
     run_with_retry(_op)
     st.cache_data.clear()
@@ -537,7 +537,7 @@ def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
     def _op():
         values = ws.get_all_values()
         if not values:
-            ws.append_row(headers, value_input_option="RAW")
+            ws.append_row(headers, value_input_option="USER_ENTERED")
             values = [headers]
         current_headers = [str(x).strip() for x in values[0]]
         if key_column not in current_headers:
@@ -546,15 +546,15 @@ def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
         matches = [
             row_num
             for row_num, row in enumerate(values[1:], start=2)
-            if len(row) > key_idx and str(row[key_idx]).strip() == str(key_value).strip()
+            if len(row) > key_idx and str(row[key_idx]).strip().lstrip("'") == str(key_value).strip().lstrip("'")
         ]
         row_values = [str(record.get(h, "")) for h in current_headers]
         if matches:
-            ws.update(values=[row_values], range_name=f"A{matches[0]}", value_input_option="RAW")
+            ws.update(values=[row_values], range_name=f"A{matches[0]}", value_input_option="USER_ENTERED")
             for row_num in reversed(matches[1:]):
                 ws.delete_rows(row_num)
         else:
-            ws.append_row(row_values, value_input_option="RAW")
+            ws.append_row(row_values, value_input_option="USER_ENTERED")
 
     run_with_retry(_op)
     st.cache_data.clear()
@@ -566,7 +566,7 @@ def append_audit(spreadsheet, action, actor, panel="", reg_no="", details=""):
     run_with_retry(
         lambda: ws.append_row(
             [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, actor, panel, reg_no, details],
-            value_input_option="RAW",
+            value_input_option="USER_ENTERED",
         )
     )
 
@@ -594,7 +594,7 @@ def make_backup_workbook(spreadsheet):
 # 3. NORMALIZATION, SCHEDULE PDF & TWO-SHEET CRITERIA PARSERS
 # ---------------------------------------------------------
 def extract_username(email_or_text):
-    text = str(email_or_text).lstrip("'").strip().lower()
+    text = str(email_or_text).replace("'", "").replace('"', "").strip().lower()
     m = re.search(r"([a-z0-9._-]+)@vit\.ac\.in", text)
     if m:
         return m.group(1)
@@ -602,11 +602,11 @@ def extract_username(email_or_text):
 
 
 def norm_panel(val):
-    s = str(val).lstrip("'").strip().upper()
+    s = str(val).replace("'", "").replace('"', "").strip().upper()
     s = re.sub(r"\.0+$", "", s)
     s = re.sub(r"[^A-Z0-9]", "", s)
     s = re.sub(r"^PANEL", "", s)
-    s = re.sub(r"^P0*", "", s)
+    s = re.sub(r"^P(?=\d)", "", s)
     return s.lstrip("0") or "0"
 
 
@@ -635,17 +635,6 @@ def detect_project_type_in_text(text: str):
     return None
 
 
-IGNORED_PANEL_TOKENS = {
-    "IN",
-    "IN-CHARGE",
-    "INCHARGE",
-    "MEMBERS",
-    "DETAILS",
-    "NO",
-    "NUMBER",
-}
-
-
 def parse_schedule_pdf(pdf_bytes):
     panels_dict = {}
     students_rows = []
@@ -658,33 +647,44 @@ def parse_schedule_pdf(pdf_bytes):
 
     reg_pattern = re.compile(r"\b(2[0-9][A-Z]{2,4}[0-9]{4})\b", re.IGNORECASE)
     email_pattern = re.compile(r"([a-zA-Z0-9._-]+@vit\.ac\.in)", re.IGNORECASE)
-    panel_pattern = re.compile(r"Panel\s*(?:No\.?|Number|:|-)?\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
+    # Match ONLY "PANEL 1", "PANEL - 1", "PANEL NO: 1", "P-1" (must have a digit)
+    panel_pattern = re.compile(
+        r"\b(?:PANEL\s*(?:NO\.?|NUMBER|:|-)?|P-)\s*0*(\d+[A-Z0-9_-]*)\b",
+        re.IGNORECASE,
+    )
 
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
         for page in pdf.pages:
             page_text = page.extract_text() or ""
             for line in page_text.splitlines():
-                pm = panel_pattern.search(line)
-                if pm:
-                    cand = pm.group(1).strip().upper()
-                    if cand not in IGNORED_PANEL_TOKENS:
-                        current_panel = norm_panel(cand)
+                if "in-charge" not in line.lower() and "incharge" not in line.lower():
+                    pm = panel_pattern.search(line)
+                    if pm:
+                        current_panel = norm_panel(pm.group(1))
                 detected_line_type = detect_project_type_in_text(line)
                 if detected_line_type:
                     current_panel_type = detected_line_type
                 em = email_pattern.search(line)
                 if em:
                     current_incharge_user = extract_username(em.group(1))
+                    inc_name = (
+                        re.sub(r"\(.*?\)", "", line)
+                        .replace("Panel In-charge:", "")
+                        .strip(" :-|")
+                    )
                     if current_panel not in panels_dict:
                         panels_dict[current_panel] = {
                             "Panel_No": current_panel,
-                            "Incharge_Name": line.replace(em.group(1), "").strip(" :-|"),
+                            "Incharge_Name": inc_name,
                             "Incharge_Username": current_incharge_user,
                             "Venue": current_venue,
                             "Slot": current_slot,
                         }
-                    elif not panels_dict[current_panel]["Incharge_Username"]:
-                        panels_dict[current_panel]["Incharge_Username"] = current_incharge_user
+                    else:
+                        if not panels_dict[current_panel]["Incharge_Username"]:
+                            panels_dict[current_panel]["Incharge_Username"] = current_incharge_user
+                        if inc_name and not panels_dict[current_panel]["Incharge_Name"]:
+                            panels_dict[current_panel]["Incharge_Name"] = inc_name
 
             tables = page.extract_tables() or []
             for table in tables:
@@ -692,13 +692,11 @@ def parse_schedule_pdf(pdf_bytes):
                     cells = [re.sub(r"\s+", " ", str(c or "")).strip() for c in row]
                     joined = " | ".join(cells)
 
-                    pm = panel_pattern.search(joined)
-                    if pm and not reg_pattern.search(joined):
-                        cand = pm.group(1).strip().upper()
-                        if cand not in IGNORED_PANEL_TOKENS:
-                            current_panel = norm_panel(cand)
-
                     if not reg_pattern.search(joined):
+                        if "in-charge" not in joined.lower() and "incharge" not in joined.lower():
+                            pm = panel_pattern.search(joined)
+                            if pm:
+                                current_panel = norm_panel(pm.group(1))
                         banner_type = detect_project_type_in_text(joined)
                         if banner_type:
                             current_panel_type = banner_type
@@ -721,25 +719,7 @@ def parse_schedule_pdf(pdf_bytes):
                     rm = reg_pattern.search(joined)
                     if rm:
                         reg_no = rm.group(1).upper()
-                        row_pm = panel_pattern.search(joined)
-                        if row_pm:
-                            cand = row_pm.group(1).strip().upper()
-                            row_panel = (
-                                norm_panel(cand)
-                                if cand not in IGNORED_PANEL_TOKENS
-                                else current_panel
-                            )
-                        else:
-                            row_panel = current_panel
-
-                        if row_panel not in panels_dict:
-                            panels_dict[row_panel] = {
-                                "Panel_No": row_panel,
-                                "Incharge_Name": current_incharge_name,
-                                "Incharge_Username": current_incharge_user,
-                                "Venue": current_venue,
-                                "Slot": current_slot,
-                            }
+                        row_panel = current_panel
 
                         # Detect Project Type from row cell or fallback to panel banner type
                         row_proj_type = current_panel_type
@@ -779,12 +759,16 @@ def parse_schedule_pdf(pdf_bytes):
         panels_df = pd.DataFrame(
             columns=["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot"]
         )
+    else:
+        panels_df["Panel_No"] = panels_df["Panel_No"].apply(norm_panel)
 
     students_df = pd.DataFrame(students_rows).drop_duplicates(subset=["Reg_No"])
     if students_df.empty:
         students_df = pd.DataFrame(
             columns=["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_Name"]
         )
+    else:
+        students_df["Panel_No"] = students_df["Panel_No"].apply(norm_panel)
 
     return panels_df, students_df
 
