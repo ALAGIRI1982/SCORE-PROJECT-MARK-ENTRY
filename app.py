@@ -1,4 +1,4 @@
-"""VIT SCORE Project Review Evaluation Portal
+"""VIT SCORE Project Review Evaluation Portal.
 
 Required Streamlit secrets:
 [gcp_service_account]  # standard Google service-account JSON fields
@@ -27,6 +27,7 @@ import hashlib
 import pandas as pd
 import pdfplumber
 import streamlit as st
+import streamlit.components.v1 as components
 import gspread
 from gspread.exceptions import APIError, WorksheetNotFound
 from google.oauth2.service_account import Credentials
@@ -384,7 +385,7 @@ st.markdown(
         overflow: hidden;
         background: #ffffff;
     }
-    div.stButton > button {
+    div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
         min-height: 44px;
     }
     </style>
@@ -1198,7 +1199,7 @@ with tab_panel:
                         unsafe_allow_html=True,
                     )
                     st.caption(
-                        "In-House marks save to 'Marks_InHouse' and Off-Campus Internship marks save to 'Marks_OffCampus'. Panel Remarks are mandatory. Remarks will be emailed to project guides by the Admin once all panels submit."
+                        "Press Tab to move smoothly across criteria fields without pressing Enter. Cells turn red automatically if entered marks exceed the maximum allowed. Panel Remarks are mandatory."
                     )
 
                     saved_count = 0
@@ -1262,106 +1263,158 @@ with tab_panel:
                                 disabled=is_locked,
                             )
 
-                            entered_scores = {}
-                            total_val = 0.0
+                            with st.form(key=f"eval_form_{reg_no}", border=False):
+                                entered_scores = {}
+                                invalid_labels = []
+                                total_val = 0.0
 
-                            for row_start in range(0, len(crit_records), num_cols):
-                                row_items = crit_records[row_start : row_start + num_cols]
-                                cols = st.columns(num_cols)
-                                for col_idx, crow in enumerate(row_items):
-                                    c_idx = row_start + col_idx
-                                    cname = build_criterion_col_label(crow)
-                                    max_m = float(crow["Max_Marks"])
-                                    try:
-                                        default_m = float(prev_row.get(cname, 0.0))
-                                    except Exception:
-                                        default_m = 0.0
+                                for row_start in range(0, len(crit_records), num_cols):
+                                    row_items = crit_records[row_start : row_start + num_cols]
+                                    cols = st.columns(num_cols)
+                                    for col_idx, crow in enumerate(row_items):
+                                        c_idx = row_start + col_idx
+                                        cname = build_criterion_col_label(crow)
+                                        max_m = float(crow["Max_Marks"])
+                                        try:
+                                            default_m = float(prev_row.get(cname, 0.0))
+                                        except Exception:
+                                            default_m = 0.0
 
-                                    with cols[col_idx]:
-                                        val = st.number_input(
-                                            cname,
-                                            min_value=0.0,
-                                            max_value=max_m,
-                                            value=min(default_m, max_m),
-                                            step=0.5,
-                                            key=f"m_{reg_no}_{stu_proj_type}_{c_idx}",
-                                            disabled=is_locked or is_absent,
-                                        )
-                                    entered_scores[cname] = "AB" if is_absent else val
-                                    if not is_absent:
-                                        total_val += val
-
-                            remarks = st.text_input(
-                                "Panel Remarks (Mandatory *)",
-                                value=str(prev_row.get("Remarks", "")),
-                                placeholder="Enter panel evaluation remarks (required)...",
-                                key=f"rem_{reg_no}",
-                                disabled=is_locked,
-                            )
-
-                            if is_absent:
-                                st.markdown(
-                                    '<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>',
-                                    unsafe_allow_html=True,
-                                )
-                            else:
-                                st.markdown(
-                                    f'<div class="score-pill">🎯 Total Score: <span>{total_val:.1f} / {max_possible:.1f}</span></div>',
-                                    unsafe_allow_html=True,
-                                )
-
-                            if not is_locked:
-                                if st.button(f"💾 Save Marks for {reg_no}", key=f"save_{reg_no}"):
-                                    if not remarks.strip():
-                                        st.error("Panel Remarks are mandatory. Please enter remarks before saving.")
-                                    else:
-                                        invalid = []
+                                        with cols[col_idx]:
+                                            val = st.number_input(
+                                                cname,
+                                                min_value=0.0,
+                                                value=default_m,
+                                                step=0.5,
+                                                key=f"m_{reg_no}_{stu_proj_type}_{c_idx}",
+                                                disabled=is_locked or is_absent,
+                                            )
+                                        entered_scores[cname] = "AB" if is_absent else val
                                         if not is_absent:
-                                            for crow in crit_records:
-                                                cname_check = build_criterion_col_label(crow)
-                                                score = entered_scores.get(cname_check)
-                                                try:
-                                                    score_num = float(score)
-                                                    if score_num < 0 or score_num > float(crow["Max_Marks"]):
-                                                        invalid.append(cname_check)
-                                                except (TypeError, ValueError):
-                                                    invalid.append(cname_check)
-                                        if invalid:
-                                            st.error("Invalid marks detected. Check: " + ", ".join(invalid))
-                                        else:
-                                            new_record = {
-                                                "Panel_No": official_panel_no,
-                                                "Reg_No": reg_no,
-                                                "Student_Name": stu_name,
-                                                "Project_Type": stu_proj_type,
-                                                "Status": "AB" if is_absent else "PRESENT",
-                                                **entered_scores,
-                                                "Total_Marks": "AB" if is_absent else round(total_val, 2),
-                                                "Remarks": remarks.strip(),
-                                                "Updated_By": active_user,
-                                                "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                            }
-                                            upsert_record(
-                                                ss,
-                                                target_sheet_name,
-                                                target_headers,
-                                                "Reg_No",
-                                                reg_no,
-                                                new_record,
-                                            )
-                                            append_audit(
-                                                ss,
-                                                "MARKS_SAVED",
-                                                active_user,
-                                                official_panel_no,
-                                                reg_no,
-                                                f"Sheet={target_sheet_name}; Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
-                                            )
-                                            st.success(
-                                                f"Saved {stu_proj_type} marks & remarks for {reg_no} ({stu_name}) in {target_sheet_name}."
-                                            )
-                                            time.sleep(0.5)
-                                            st.rerun()
+                                            total_val += val
+                                            if val < 0 or val > max_m:
+                                                invalid_labels.append(cname)
+
+                                if invalid_labels and not is_absent:
+                                    red_rules = []
+                                    for bad_lbl in invalid_labels:
+                                        safe_lbl = bad_lbl.replace('"', '\\"')
+                                        red_rules.append(
+                                            f'div[data-testid="stNumberInput"]:has(input[aria-label="{safe_lbl}"]) div[data-baseweb="input"], '
+                                            f'div[data-testid="stNumberInput"]:has(input[aria-label="{safe_lbl}"]) input {{ '
+                                            f'background-color: #fee2e2 !important; border: 2px solid #dc2626 !important; color: #991b1b !important; font-weight: 800 !important; }}'
+                                        )
+                                    st.markdown(f"<style>{' '.join(red_rules)}</style>", unsafe_allow_html=True)
+
+                                remarks = st.text_input(
+                                    "Panel Remarks (Mandatory *)",
+                                    value=str(prev_row.get("Remarks", "")),
+                                    placeholder="Enter panel evaluation remarks (required)...",
+                                    key=f"rem_{reg_no}",
+                                    disabled=is_locked,
+                                )
+
+                                if is_absent:
+                                    st.markdown(
+                                        '<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>',
+                                        unsafe_allow_html=True,
+                                    )
+                                else:
+                                    st.markdown(
+                                        f'<div class="score-pill">🎯 Total Score: <span>{total_val:.1f} / {max_possible:.1f}</span></div>',
+                                        unsafe_allow_html=True,
+                                    )
+
+                                save_clicked = st.form_submit_button(
+                                    f"💾 Save Marks for {reg_no}",
+                                    disabled=is_locked,
+                                )
+
+                            if save_clicked and not is_locked:
+                                if not remarks.strip():
+                                    st.error("Panel Remarks are mandatory. Please enter remarks before saving.")
+                                elif invalid_labels:
+                                    st.error(
+                                        "Entered marks exceed maximum allowed (highlighted in red): "
+                                        + ", ".join(invalid_labels)
+                                    )
+                                else:
+                                    new_record = {
+                                        "Panel_No": official_panel_no,
+                                        "Reg_No": reg_no,
+                                        "Student_Name": stu_name,
+                                        "Project_Type": stu_proj_type,
+                                        "Status": "AB" if is_absent else "PRESENT",
+                                        **entered_scores,
+                                        "Total_Marks": "AB" if is_absent else round(total_val, 2),
+                                        "Remarks": remarks.strip(),
+                                        "Updated_By": active_user,
+                                        "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                    }
+                                    upsert_record(
+                                        ss,
+                                        target_sheet_name,
+                                        target_headers,
+                                        "Reg_No",
+                                        reg_no,
+                                        new_record,
+                                    )
+                                    append_audit(
+                                        ss,
+                                        "MARKS_SAVED",
+                                        active_user,
+                                        official_panel_no,
+                                        reg_no,
+                                        f"Sheet={target_sheet_name}; Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
+                                    )
+                                    st.success(
+                                        f"Saved {stu_proj_type} marks & remarks for {reg_no} ({stu_name}) in {target_sheet_name}."
+                                    )
+                                    time.sleep(0.5)
+                                    st.rerun()
+
+                    # Live client-side JS: highlights any criterion cell RED immediately if entered value > Max
+                    components.html(
+                        """
+                        <script>
+                        (function() {
+                            const doc = window.parent.document;
+                            function validateAllInputs() {
+                                const inputs = doc.querySelectorAll('div[data-testid="stNumberInput"] input');
+                                inputs.forEach(inp => {
+                                    const label = inp.getAttribute('aria-label') || '';
+                                    const match = label.match(/\\(Max\\s*([0-9.]+)\\)/i);
+                                    if (!match) return;
+                                    const maxVal = parseFloat(match[1]);
+                                    const curVal = parseFloat(inp.value);
+                                    const wrapper = inp.closest('div[data-baseweb="input"]');
+                                    if (!isNaN(curVal) && (curVal > maxVal || curVal < 0)) {
+                                        inp.style.setProperty('background-color', '#fee2e2', 'important');
+                                        inp.style.setProperty('color', '#991b1b', 'important');
+                                        inp.style.setProperty('font-weight', '800', 'important');
+                                        if (wrapper) {
+                                            wrapper.style.setProperty('border', '2px solid #dc2626', 'important');
+                                            wrapper.style.setProperty('background-color', '#fee2e2', 'important');
+                                        }
+                                    } else {
+                                        inp.style.removeProperty('background-color');
+                                        inp.style.removeProperty('color');
+                                        inp.style.removeProperty('font-weight');
+                                        if (wrapper) {
+                                            wrapper.style.removeProperty('border');
+                                            wrapper.style.removeProperty('background-color');
+                                        }
+                                    }
+                                });
+                            }
+                            doc.addEventListener('input', validateAllInputs, true);
+                            doc.addEventListener('change', validateAllInputs, true);
+                            setInterval(validateAllInputs, 400);
+                        })();
+                        </script>
+                        """,
+                        height=0,
+                    )
 
                     total_stu_count = len(panel_students)
                     pct = int((saved_count / total_stu_count) * 100) if total_stu_count > 0 else 0
@@ -1798,7 +1851,6 @@ with tab_admin:
                     on="Reg_Clean",
                     how="inner",
                 )
-                # Include only finalized panels and evaluated students
                 filtered_df = merged_remarks[
                     (merged_remarks["Panel_Norm"].isin(submitted_norms))
                     & (merged_remarks["Status"].astype(str).str.upper().isin(["PRESENT", "AB"]))
