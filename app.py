@@ -7,13 +7,14 @@ GOOGLE_SHEET_ID = "your_google_sheet_id"
 ADMIN_USER = "your_admin_username"
 ADMIN_PASS = "use-a-long-unique-password"
 
-# SMTP Settings for Faculty Email OTP Verification
+# SMTP Settings for Faculty Email OTP & Guide Remarks
 SMTP_SERVER = "smtp.gmail.com"
 SMTP_PORT = 587
 SMTP_EMAIL = "your-sender-email@gmail.com"
 SMTP_PASSWORD = "your-16-char-app-password"
 
 Share the Google Sheet with the service-account email as Editor.
+Google Sheet tab 'Guides' columns: Guide_ERP | Guide_Name | Guide_Email
 """
 import io
 import re
@@ -49,20 +50,17 @@ st.markdown(
         font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
     }
 
-    /* Vibrant Pastel Aurora Background (Overrides Dark Mode cleanly) */
     .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
         background: linear-gradient(135deg, #fdf2f8 0%, #ede9fe 32%, #e0f2fe 68%, #ecfdf5 100%) !important;
         color: #0f172a !important;
     }
 
-    /* High-contrast readable dark slate typography */
     label, p, span, div, h1, h2, h3, h4,
     [data-testid="stWidgetLabel"] p,
     [data-testid="stMarkdownContainer"] p {
         color: #0f172a !important;
     }
 
-    /* Vibrant Multi-Stop Hero Banner */
     .banner-box {
         background: linear-gradient(125deg, #4c1d95 0%, #7c3aed 38%, #db2777 75%, #f59e0b 100%);
         padding: 26px 32px;
@@ -102,7 +100,6 @@ st.markdown(
         font-weight: 600 !important;
     }
 
-    /* Color-Coded Section Header Cards */
     .section-card {
         background: linear-gradient(90deg, #ffffff 0%, #faf5ff 100%);
         border-left: 6px solid #7c3aed;
@@ -157,7 +154,6 @@ st.markdown(
         font-weight: 800 !important;
     }
 
-    /* Project Type Pill inside Student Card */
     .ptype-pill-inhouse {
         display: inline-block;
         background: #dbeafe;
@@ -181,7 +177,6 @@ st.markdown(
         margin-bottom: 8px;
     }
 
-    /* OTP Box */
     .otp-banner {
         background: linear-gradient(120deg, #eff6ff 0%, #f5f3ff 100%);
         border: 2px solid #8b5cf6;
@@ -192,7 +187,6 @@ st.markdown(
         color: #3b0764 !important;
     }
 
-    /* Vibrant Total Score Pills */
     .score-pill {
         display: inline-block;
         background: linear-gradient(135deg, #10b981 0%, #059669 100%);
@@ -224,7 +218,6 @@ st.markdown(
         color: #ffffff !important;
     }
 
-    /* Progress Bar Card */
     .progress-banner {
         background: linear-gradient(120deg, #eff6ff 0%, #e0e7ff 50%, #fae8ff 100%);
         border: 2px solid #818cf8;
@@ -250,7 +243,6 @@ st.markdown(
         transition: width 0.4s ease;
     }
 
-    /* Colorful Custom KPI Metric Cards */
     .kpi-card {
         padding: 18px 20px;
         border-radius: 16px;
@@ -277,7 +269,6 @@ st.markdown(
     .kpi-amber { background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%); }
     .kpi-cyan { background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%); }
 
-    /* Navigation Tabs */
     [data-baseweb="tab-list"] {
         background: rgba(255, 255, 255, 0.9) !important;
         backdrop-filter: blur(8px);
@@ -306,7 +297,6 @@ st.markdown(
         font-weight: 800 !important;
     }
 
-    /* Inputs & Number Boxes */
     input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] div {
         background-color: #ffffff !important;
         color: #0f172a !important;
@@ -318,7 +308,6 @@ st.markdown(
         box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.22) !important;
     }
 
-    /* Student Expanders */
     [data-testid="stExpander"] {
         background-color: #ffffff !important;
         border: 2px solid #c4b5fd !important;
@@ -336,14 +325,12 @@ st.markdown(
         background: linear-gradient(90deg, #ede9fe 0%, #dbeafe 55%, #fce7f3 100%) !important;
     }
 
-    /* File Uploader Dropzone */
     [data-testid="stFileUploaderDropzone"] {
         background: linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%) !important;
         border: 2.5px dashed #7c3aed !important;
         border-radius: 14px !important;
     }
 
-    /* Secondary Buttons */
     [data-testid="stFileUploaderDropzone"] button,
     button[kind="secondary"],
     [data-testid="stDownloadButton"] button {
@@ -369,7 +356,6 @@ st.markdown(
         box-shadow: 0 6px 14px rgba(37, 99, 235, 0.3) !important;
     }
 
-    /* Primary Action Buttons */
     button[kind="primary"] {
         background: linear-gradient(120deg, #e11d48 0%, #db2777 50%, #9333ea 100%) !important;
         color: #ffffff !important;
@@ -392,7 +378,6 @@ st.markdown(
         box-shadow: none !important;
     }
 
-    /* Readable tables & buttons */
     [data-testid="stDataFrame"] {
         border: 2px solid #c4b5fd;
         border-radius: 12px;
@@ -408,7 +393,7 @@ st.markdown(
 )
 
 # ---------------------------------------------------------
-# 2. EMAIL OTP, GOOGLE SHEETS CONNECTION & CACHING HELPERS
+# 2. EMAIL OTP, GUIDE REMARKS EMAIL & GOOGLE SHEETS HELPERS
 # ---------------------------------------------------------
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -420,7 +405,7 @@ TYPE_OFFCAMPUS = "Off-Campus Internship"
 
 
 def send_otp_email(recipient_email: str, panel_no: str, otp_code: str):
-    """Sends a 6-digit verification OTP to the faculty member's @vit.ac.in email."""
+    """Sends a 6-digit verification OTP to the panel in-charge email."""
     smtp_server = st.secrets.get("SMTP_SERVER", "smtp.gmail.com")
     smtp_port = int(st.secrets.get("SMTP_PORT", 587))
     sender_email = st.secrets.get("SMTP_EMAIL", "")
@@ -442,6 +427,45 @@ def send_otp_email(recipient_email: str, panel_no: str, otp_code: str):
         f"This OTP is valid for 5 minutes. Do not share this code with anyone.\n\n"
         f"Regards,\nVIT SCORE Evaluation System"
     )
+
+    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
+        server.starttls()
+        server.login(sender_email, sender_password)
+        server.send_message(msg)
+
+
+def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, student_rows: list[dict]):
+    """Sends a consolidated email of panel review remarks to a project guide matched by ERP ID."""
+    smtp_server = st.secrets.get("SMTP_SERVER", "smtp.gmail.com")
+    smtp_port = int(st.secrets.get("SMTP_PORT", 587))
+    sender_email = st.secrets.get("SMTP_EMAIL", "")
+    sender_password = st.secrets.get("SMTP_PASSWORD", "")
+
+    if not sender_email or not sender_password:
+        raise RuntimeError(
+            "SMTP email secrets (SMTP_EMAIL and SMTP_PASSWORD) are not configured in Streamlit secrets."
+        )
+
+    greeting_name = guide_name.strip() if guide_name and guide_name.strip() else f"Faculty (ERP: {guide_erp})"
+    lines = [
+        f"Dear {greeting_name},\n",
+        f"Please find below the project review panel remarks for your guided student(s) (Guide ERP ID: {guide_erp}):\n",
+    ]
+    for r in student_rows:
+        remark_text = str(r.get("Remarks", "")).strip() or "No specific remarks entered."
+        lines.append(
+            f"• {r['Reg_No']} — {r['Student_Name']} (Panel {r['Panel_No']} • {r['Project_Type']})\n"
+            f"  Project Title: {r.get('Project_Title', 'N/A')}\n"
+            f"  Attendance Status: {r.get('Status', 'PENDING')}\n"
+            f"  Panel Remarks: {remark_text}\n"
+        )
+    lines.append("Regards,\nVIT SCORE Project Evaluation System")
+
+    msg = EmailMessage()
+    msg["Subject"] = f"VIT SCORE — Project Review Panel Remarks (Guide ERP: {guide_erp})"
+    msg["From"] = f"VIT SCORE Portal <{sender_email}>"
+    msg["To"] = guide_email
+    msg.set_content("\n".join(lines))
 
     with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
         server.starttls()
@@ -546,7 +570,8 @@ def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
         matches = [
             row_num
             for row_num, row in enumerate(values[1:], start=2)
-            if len(row) > key_idx and str(row[key_idx]).strip().lstrip("'") == str(key_value).strip().lstrip("'")
+            if len(row) > key_idx
+            and str(row[key_idx]).strip().lstrip("'") == str(key_value).strip().lstrip("'")
         ]
         row_values = [str(record.get(h, "")) for h in current_headers]
         if matches:
@@ -572,7 +597,7 @@ def append_audit(spreadsheet, action, actor, panel="", reg_no="", details=""):
 
 
 def make_backup_workbook(spreadsheet):
-    names = ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks", "Audit_Log"]
+    names = ["Panels", "Students", "Criteria", "Guides", "Marks_Store", "Submitted_Marks", "Audit_Log"]
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
         for name in names:
@@ -591,14 +616,13 @@ def make_backup_workbook(spreadsheet):
 
 
 # ---------------------------------------------------------
-# 3. NORMALIZATION, SCHEDULE PDF & TWO-SHEET CRITERIA PARSERS
+# 3. NORMALIZATION, ERP ID EXTRACTION, PDF & CRITERIA PARSERS
 # ---------------------------------------------------------
 def extract_username(email_or_text):
     text = str(email_or_text).replace("'", "").replace('"', "").strip().lower()
-    m = re.search(r"([a-z0-9._-]+)@vit\.ac\.in", text)
-    if m:
-        return m.group(1)
-    return re.sub(r"[^a-z0-9._-]", "", text.split("@")[0])
+    if "@" in text:
+        return re.sub(r"[^a-z0-9._-]", "", text.split("@")[0])
+    return re.sub(r"[^a-z0-9._-]", "", text)
 
 
 def norm_panel(val):
@@ -608,6 +632,40 @@ def norm_panel(val):
     s = re.sub(r"^PANEL", "", s)
     s = re.sub(r"^P(?=\d)", "", s)
     return s.lstrip("0") or "0"
+
+
+def norm_erp(val) -> str:
+    """Normalize Guide ERP ID consistently (strips quotes, spaces, decimal .0, leading zeros)."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    s = str(val).replace("'", "").replace('"', "").strip().upper()
+    s = re.sub(r"\.0+$", "", s)
+    s = re.sub(r"[^A-Z0-9]", "", s)
+    if s.isdigit():
+        return s.lstrip("0") or "0"
+    return s
+
+
+def extract_erp_from_guide_text(guide_text: str) -> str:
+    """
+    Extract ERP ID embedded inside the Guide Name cell from the PDF.
+    Handles formats like:
+      - '12345 - Dr. S. Kumar'
+      - 'Dr. S. Kumar (12345)'
+      - 'Dr. S. Kumar [ERP: 12345]'
+      - '12345 / Dr. S. Kumar'
+      - '12345'
+    """
+    text = str(guide_text or "").strip()
+    if not text:
+        return ""
+    labeled = re.search(r"\bERP(?:\s*ID|\s*NO\.?)?\s*[:#-]?\s*([A-Z0-9]{4,12})\b", text, re.IGNORECASE)
+    if labeled:
+        return norm_erp(labeled.group(1))
+    digits = re.search(r"\b(\d{4,10})\b", text)
+    if digits:
+        return norm_erp(digits.group(1))
+    return ""
 
 
 def normalize_project_type(val) -> str:
@@ -646,8 +704,7 @@ def parse_schedule_pdf(pdf_bytes):
     current_panel_type = TYPE_INHOUSE
 
     reg_pattern = re.compile(r"\b(2[0-9][A-Z]{2,4}[0-9]{4})\b", re.IGNORECASE)
-    email_pattern = re.compile(r"([a-zA-Z0-9._-]+@vit\.ac\.in)", re.IGNORECASE)
-    # Match ONLY "PANEL 1", "PANEL - 1", "PANEL NO: 1", "P-1" (must have a digit)
+    email_pattern = re.compile(r"([a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", re.IGNORECASE)
     panel_pattern = re.compile(
         r"\b(?:PANEL\s*(?:NO\.?|NUMBER|:|-)?|P-)\s*0*(\d+[A-Z0-9_-]*)\b",
         re.IGNORECASE,
@@ -665,7 +722,7 @@ def parse_schedule_pdf(pdf_bytes):
                 if detected_line_type:
                     current_panel_type = detected_line_type
                 em = email_pattern.search(line)
-                if em:
+                if em and not reg_pattern.search(line):
                     current_incharge_user = extract_username(em.group(1))
                     inc_name = (
                         re.sub(r"\(.*?\)", "", line)
@@ -701,9 +758,9 @@ def parse_schedule_pdf(pdf_bytes):
                         if banner_type:
                             current_panel_type = banner_type
 
-                    em = email_pattern.search(joined)
-                    if em:
-                        current_incharge_user = extract_username(em.group(1))
+                        em = email_pattern.search(joined)
+                        if em:
+                            current_incharge_user = extract_username(em.group(1))
 
                     if current_panel not in panels_dict:
                         panels_dict[current_panel] = {
@@ -721,7 +778,6 @@ def parse_schedule_pdf(pdf_bytes):
                         reg_no = rm.group(1).upper()
                         row_panel = current_panel
 
-                        # Detect Project Type from row cell or fallback to panel banner type
                         row_proj_type = current_panel_type
                         for c in cells:
                             c_type = detect_project_type_in_text(c)
@@ -735,13 +791,13 @@ def parse_schedule_pdf(pdf_bytes):
                             if c
                             and reg_no not in c.upper()
                             and not c.isdigit()
-                            and "@vit.ac.in" not in c.lower()
+                            and "@" not in c
                             and not (detect_project_type_in_text(c) and len(c) <= 35)
                         ]
                         student_name = non_reg_cells[0] if len(non_reg_cells) >= 1 else ""
                         project_title = non_reg_cells[1] if len(non_reg_cells) >= 2 else ""
-                        # If Domain cell is present before Guide Name, pick last cell as Guide Name
-                        guide_name = non_reg_cells[-1] if len(non_reg_cells) >= 3 else ""
+                        guide_raw = non_reg_cells[-1] if len(non_reg_cells) >= 3 else ""
+                        guide_erp = extract_erp_from_guide_text(guide_raw)
 
                         students_rows.append(
                             {
@@ -750,7 +806,8 @@ def parse_schedule_pdf(pdf_bytes):
                                 "Student_Name": student_name,
                                 "Project_Type": normalize_project_type(row_proj_type),
                                 "Project_Title": project_title,
-                                "Guide_Name": guide_name,
+                                "Guide_ERP": guide_erp,
+                                "Guide_Name": guide_raw,
                             }
                         )
 
@@ -765,7 +822,15 @@ def parse_schedule_pdf(pdf_bytes):
     students_df = pd.DataFrame(students_rows).drop_duplicates(subset=["Reg_No"])
     if students_df.empty:
         students_df = pd.DataFrame(
-            columns=["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_Name"]
+            columns=[
+                "Panel_No",
+                "Reg_No",
+                "Student_Name",
+                "Project_Type",
+                "Project_Title",
+                "Guide_ERP",
+                "Guide_Name",
+            ]
         )
     else:
         students_df["Panel_No"] = students_df["Panel_No"].apply(norm_panel)
@@ -926,7 +991,7 @@ with tab_panel:
             panel_input = st.text_input("Panel Number (e.g., P1 or 1)", key="panel_no_input").strip().upper()
         with col2:
             user_input = st.text_input(
-                "VIT Email Username (part before @vit.ac.in)", key="faculty_user_input"
+                "VIT Email or Username (e.g., abc or abc@vit.ac.in)", key="faculty_user_input"
             ).strip().lower()
         with col3:
             st.write("")
@@ -935,9 +1000,7 @@ with tab_panel:
 
         if send_otp_btn:
             if not panel_input or not user_input:
-                st.error("Enter both Panel Number and VIT username.")
-            elif "@" in user_input and not user_input.lower().endswith("@vit.ac.in"):
-                st.error("Use your official @vit.ac.in email address or its username.")
+                st.error("Enter both Panel Number and Email/Username.")
             else:
                 try:
                     panels_df = read_static_sheet(
@@ -956,9 +1019,16 @@ with tab_panel:
                             & (panels_df["User_Clean"] == clean_user)
                         ]
                         if matched.empty:
-                            st.error("Invalid Panel Number or VIT Username. Check your assigned Panel Number and @vit.ac.in ID.")
+                            st.error("Invalid Panel Number or Email/Username. Check your assigned Panel Number and Email.")
                         else:
-                            recipient = f"{clean_user}@vit.ac.in"
+                            raw_sheet_email = str(matched.iloc[0]["Incharge_Username"]).replace("'", "").strip().lower()
+                            if "@" in raw_sheet_email:
+                                recipient = raw_sheet_email
+                            elif "@" in user_input:
+                                recipient = user_input
+                            else:
+                                recipient = f"{clean_user}@vit.ac.in"
+
                             otp_code = f"{secrets.randbelow(1000000):06d}"
                             with st.spinner(f"Sending 6-digit OTP to {recipient}..."):
                                 send_otp_email(recipient, clean_panel, otp_code)
@@ -1051,7 +1121,8 @@ with tab_panel:
                 st.stop()
 
             students_df = read_static_sheet(
-                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_Name")
+                "Students",
+                ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_ERP", "Guide_Name"),
             )
             criteria_df = read_static_sheet(
                 "Criteria", ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
@@ -1074,7 +1145,7 @@ with tab_panel:
                 official_panel_no = norm_panel(matched_panel.iloc[0]["Panel_No"])
                 incharge_name = str(matched_panel.iloc[0]["Incharge_Name"]).strip()
                 st.success(
-                    f"✅ OTP Verified | Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}** (`{active_user}@vit.ac.in`)"
+                    f"✅ OTP Verified | Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}** (`{active_user}`)"
                 )
 
                 is_locked = (
@@ -1111,13 +1182,23 @@ with tab_panel:
                         ]
                     )
                     marks_df = read_live_sheet("Marks_Store", base_cols)
+                    guides_df = read_live_sheet("Guides", ("Guide_ERP", "Guide_Name", "Guide_Email"))
+
+                    erp_lookup: dict[str, tuple[str, str]] = {}
+                    if not guides_df.empty:
+                        for _, gr in guides_df.iterrows():
+                            erp_k = norm_erp(gr.get("Guide_ERP", ""))
+                            g_em = str(gr.get("Guide_Email", "")).replace("'", "").strip().lower()
+                            g_nm = str(gr.get("Guide_Name", "")).strip()
+                            if erp_k and "@" in g_em:
+                                erp_lookup[erp_k] = (g_em, g_nm)
 
                     st.markdown(
                         '<div class="section-card-teal"><h3>📝 Student Evaluation Entry (Auto-Loaded by Project Type)</h3></div>',
                         unsafe_allow_html=True,
                     )
                     st.caption(
-                        "Criteria automatically adapt to each student's Project Type ('In-House' vs 'Off-Campus Internship'). Save each student individually, then click Final Submit at the bottom."
+                        "Criteria automatically adapt to each student's Project Type ('In-House' vs 'Off-Campus Internship'). Panel Remarks are mandatory. Save each student individually, then click Final Submit at the bottom."
                     )
 
                     saved_count = 0
@@ -1127,6 +1208,10 @@ with tab_panel:
                         stu_name = str(stu["Student_Name"]).strip()
                         proj_title = str(stu["Project_Title"]).strip()
                         stu_proj_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
+                        stu_guide_raw = str(stu.get("Guide_Name", "")).strip()
+                        stu_erp = norm_erp(stu.get("Guide_ERP", "")) or extract_erp_from_guide_text(stu_guide_raw)
+                        matched_guide_email, sheet_guide_name = erp_lookup.get(stu_erp, ("", ""))
+                        display_guide_name = sheet_guide_name or stu_guide_raw
 
                         stu_criteria_df = get_criteria_for_type(criteria_df, stu_proj_type)
                         crit_records = stu_criteria_df.to_dict("records")
@@ -1161,6 +1246,20 @@ with tab_panel:
                                 f'<div class="{pill_cls}">📂 Rubric Loaded: {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f})</div>',
                                 unsafe_allow_html=True,
                             )
+
+                            # Display Guide Info & Email Checkbox inside the Student Card
+                            if matched_guide_email:
+                                send_guide_mail_chk = st.checkbox(
+                                    f"📧 Send Panel Remarks to Guide: {display_guide_name or 'Guide'} ({matched_guide_email})",
+                                    value=False,
+                                    key=f"mail_guide_{reg_no}",
+                                    disabled=is_locked,
+                                )
+                            else:
+                                send_guide_mail_chk = False
+                                st.caption(
+                                    f"👤 Guide: {display_guide_name or 'N/A'} (ERP: {stu_erp or 'N/A'}) — ⚠️ No Guide Email found in 'Guides' sheet"
+                                )
 
                             is_absent = st.checkbox(
                                 "Mark Student Absent (AB)",
@@ -1199,8 +1298,9 @@ with tab_panel:
                                         total_val += val
 
                             remarks = st.text_input(
-                                "Panel Remarks (Optional)",
+                                "Panel Remarks (Mandatory *)",
                                 value=str(prev_row.get("Remarks", "")),
+                                placeholder="Enter panel evaluation remarks (required)...",
                                 key=f"rem_{reg_no}",
                                 disabled=is_locked,
                             )
@@ -1218,43 +1318,83 @@ with tab_panel:
 
                             if not is_locked:
                                 if st.button(f"💾 Save Marks for {reg_no}", key=f"save_{reg_no}"):
-                                    invalid = []
-                                    if not is_absent:
-                                        for crow in crit_records:
-                                            cname_check = build_criterion_col_label(crow)
-                                            score = entered_scores.get(cname_check)
-                                            try:
-                                                score_num = float(score)
-                                                if score_num < 0 or score_num > float(crow["Max_Marks"]):
-                                                    invalid.append(cname_check)
-                                            except (TypeError, ValueError):
-                                                invalid.append(cname_check)
-                                    if invalid:
-                                        st.error("Invalid marks detected. Check: " + ", ".join(invalid))
+                                    if not remarks.strip():
+                                        st.error("Panel Remarks are mandatory. Please enter remarks before saving.")
                                     else:
-                                        new_record = {
-                                            "Panel_No": official_panel_no,
-                                            "Reg_No": reg_no,
-                                            "Student_Name": stu_name,
-                                            "Project_Type": stu_proj_type,
-                                            "Status": "AB" if is_absent else "PRESENT",
-                                            **entered_scores,
-                                            "Total_Marks": "AB" if is_absent else round(total_val, 2),
-                                            "Remarks": remarks,
-                                            "Updated_By": active_user,
-                                            "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                        }
-                                        upsert_record(ss, "Marks_Store", list(base_cols), "Reg_No", reg_no, new_record)
-                                        append_audit(
-                                            ss,
-                                            "MARKS_SAVED",
-                                            active_user,
-                                            official_panel_no,
-                                            reg_no,
-                                            f"Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
-                                        )
-                                        st.success(f"Saved {stu_proj_type} marks for {reg_no} ({stu_name}).")
-                                        st.rerun()
+                                        invalid = []
+                                        if not is_absent:
+                                            for crow in crit_records:
+                                                cname_check = build_criterion_col_label(crow)
+                                                score = entered_scores.get(cname_check)
+                                                try:
+                                                    score_num = float(score)
+                                                    if score_num < 0 or score_num > float(crow["Max_Marks"]):
+                                                        invalid.append(cname_check)
+                                                except (TypeError, ValueError):
+                                                    invalid.append(cname_check)
+                                        if invalid:
+                                            st.error("Invalid marks detected. Check: " + ", ".join(invalid))
+                                        else:
+                                            new_record = {
+                                                "Panel_No": official_panel_no,
+                                                "Reg_No": reg_no,
+                                                "Student_Name": stu_name,
+                                                "Project_Type": stu_proj_type,
+                                                "Status": "AB" if is_absent else "PRESENT",
+                                                **entered_scores,
+                                                "Total_Marks": "AB" if is_absent else round(total_val, 2),
+                                                "Remarks": remarks.strip(),
+                                                "Updated_By": active_user,
+                                                "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                            }
+                                            upsert_record(ss, "Marks_Store", list(base_cols), "Reg_No", reg_no, new_record)
+                                            append_audit(
+                                                ss,
+                                                "MARKS_SAVED",
+                                                active_user,
+                                                official_panel_no,
+                                                reg_no,
+                                                f"Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
+                                            )
+
+                                            if send_guide_mail_chk and matched_guide_email:
+                                                try:
+                                                    single_student_payload = [
+                                                        {
+                                                            "Panel_No": official_panel_no,
+                                                            "Reg_No": reg_no,
+                                                            "Student_Name": stu_name,
+                                                            "Project_Type": stu_proj_type,
+                                                            "Project_Title": proj_title,
+                                                            "Status": new_record["Status"],
+                                                            "Remarks": remarks.strip(),
+                                                        }
+                                                    ]
+                                                    send_guide_remarks_email(
+                                                        matched_guide_email,
+                                                        display_guide_name,
+                                                        stu_erp,
+                                                        single_student_payload,
+                                                    )
+                                                    append_audit(
+                                                        ss,
+                                                        "GUIDE_REMARK_EMAILED_BY_PANEL",
+                                                        active_user,
+                                                        official_panel_no,
+                                                        reg_no,
+                                                        f"ERP={stu_erp}; To={matched_guide_email}",
+                                                    )
+                                                    st.success(
+                                                        f"Saved marks for {reg_no} and emailed panel remarks to {matched_guide_email}!"
+                                                    )
+                                                except Exception as mail_err:
+                                                    st.warning(
+                                                        f"Marks saved for {reg_no}, but failed to send email to {matched_guide_email}: {mail_err}"
+                                                    )
+                                            else:
+                                                st.success(f"Saved {stu_proj_type} marks for {reg_no} ({stu_name}).")
+                                            time.sleep(0.8)
+                                            st.rerun()
 
                     total_stu_count = len(panel_students)
                     pct = int((saved_count / total_stu_count) * 100) if total_stu_count > 0 else 0
@@ -1463,6 +1603,7 @@ with tab_admin:
                             overwrite_sheet_df(ss, "Panels", panels_df)
                             overwrite_sheet_df(ss, "Students", students_df)
                             overwrite_sheet_df(ss, "Criteria", criteria_df)
+                            get_or_create_worksheet(ss, "Guides", ["Guide_ERP", "Guide_Name", "Guide_Email"])
 
                             all_crit_cols = get_all_unique_criterion_cols(criteria_df)
                             marks_headers = [
@@ -1524,7 +1665,10 @@ with tab_admin:
                 "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
             )
             marks_df = read_live_sheet(
-                "Marks_Store", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks")
+                "Marks_Store", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks")
+            )
+            guides_df = read_live_sheet(
+                "Guides", ("Guide_ERP", "Guide_Name", "Guide_Email")
             )
 
             submitted_norms = set(submitted_df["Panel_No"].apply(norm_panel).tolist())
@@ -1533,7 +1677,8 @@ with tab_admin:
             ]
 
             students_master = read_static_sheet(
-                "Students", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_Name")
+                "Students",
+                ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_ERP", "Guide_Name"),
             )
             total_students = len(students_master)
             evaluated_students = (
@@ -1579,7 +1724,6 @@ with tab_admin:
                 with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
                     marks_df.to_excel(writer, index=False, sheet_name="Master_Marks")
 
-                    # Dedicated clean export sheets per Project Type with only relevant criteria columns
                     if not marks_df.empty and "Project_Type" in marks_df.columns and not criteria_master.empty:
                         for ptype, sheet_title in ((TYPE_INHOUSE, "In_House_Marks"), (TYPE_OFFCAMPUS, "Off_Campus_Marks")):
                             sub_df = marks_df[marks_df["Project_Type"].apply(normalize_project_type) == ptype].copy()
@@ -1618,6 +1762,167 @@ with tab_admin:
                 if st.button("🔄 Refresh Status", use_container_width=True):
                     st.cache_data.clear()
                     st.rerun()
+
+            # ---------------------------------------------------------
+            # ADMIN GUIDE REMARKS EMAIL DISPATCH (MATCHED BY GUIDE ERP)
+            # ---------------------------------------------------------
+            st.markdown(
+                '<div class="section-card"><h3>📧 Send Panel Remarks to Guides (Matched via ERP ID)</h3></div>',
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                "Matches each student's extracted Guide ERP ID against the 'Guides' tab in Google Sheets (columns: Guide_ERP, Guide_Name, Guide_Email) and sends one consolidated remarks email per guide."
+            )
+
+            if students_master.empty or marks_df.empty:
+                st.info("Upload student schedule and wait for panel evaluations before emailing guides.")
+            else:
+                erp_lookup_admin: dict[str, tuple[str, str]] = {}
+                if not guides_df.empty:
+                    for _, gr in guides_df.iterrows():
+                        erp_key = norm_erp(gr.get("Guide_ERP", ""))
+                        g_email = str(gr.get("Guide_Email", "")).replace("'", "").strip().lower()
+                        g_name = str(gr.get("Guide_Name", "")).strip()
+                        if erp_key and "@" in g_email:
+                            erp_lookup_admin[erp_key] = (g_email, g_name)
+
+                stu_clean = students_master.copy()
+                stu_clean["Reg_Clean"] = stu_clean["Reg_No"].astype(str).str.strip().str.upper()
+                stu_clean["Panel_Norm"] = stu_clean["Panel_No"].apply(norm_panel)
+                stu_clean["ERP_Norm"] = stu_clean.apply(
+                    lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
+                    axis=1,
+                )
+
+                marks_clean = marks_df.copy()
+                marks_clean["Reg_Clean"] = marks_clean["Reg_No"].astype(str).str.strip().str.upper()
+                if "Remarks" not in marks_clean.columns:
+                    marks_clean["Remarks"] = ""
+                if "Status" not in marks_clean.columns:
+                    marks_clean["Status"] = ""
+
+                merged_remarks = pd.merge(
+                    stu_clean,
+                    marks_clean[["Reg_Clean", "Status", "Remarks"]],
+                    on="Reg_Clean",
+                    how="inner",
+                )
+                merged_remarks = merged_remarks[
+                    merged_remarks["Status"].astype(str).str.upper().isin(["PRESENT", "AB"])
+                ].copy()
+
+                g_col1, g_col2, g_col3 = st.columns([2, 1, 1])
+                with g_col1:
+                    available_panels = sorted(
+                        {norm_panel(p) for p in merged_remarks["Panel_Norm"].tolist() if str(p).strip()}
+                    )
+                    scope_options = ["All Submitted Panels", "All Evaluated Panels"] + [
+                        f"Panel {p}" for p in available_panels
+                    ]
+                    selected_scope = st.selectbox(
+                        "Select Panels to Email Guides",
+                        options=scope_options,
+                        key="guide_email_scope",
+                    )
+                with g_col2:
+                    only_non_empty_remarks = st.checkbox(
+                        "Only students with remarks",
+                        value=True,
+                        key="only_non_empty_remarks",
+                    )
+                with g_col3:
+                    st.write("")
+                    st.write("")
+                    send_guides_btn = st.button(
+                        "📨 Send Remarks Emails",
+                        type="primary",
+                        use_container_width=True,
+                    )
+
+                filtered_df = merged_remarks.copy()
+                if selected_scope == "All Submitted Panels":
+                    filtered_df = filtered_df[filtered_df["Panel_Norm"].isin(submitted_norms)]
+                elif selected_scope.startswith("Panel "):
+                    target_p = norm_panel(selected_scope.replace("Panel ", ""))
+                    filtered_df = filtered_df[filtered_df["Panel_Norm"] == target_p]
+
+                if only_non_empty_remarks:
+                    filtered_df = filtered_df[filtered_df["Remarks"].astype(str).str.strip() != ""]
+
+                if filtered_df.empty:
+                    st.warning("No evaluated student records match the selected filter.")
+                else:
+                    filtered_df["Matched_Email"] = filtered_df["ERP_Norm"].apply(
+                        lambda e: erp_lookup_admin.get(e, ("", ""))[0]
+                    )
+                    filtered_df["Sheet_Guide_Name"] = filtered_df["ERP_Norm"].apply(
+                        lambda e: erp_lookup_admin.get(e, ("", ""))[1]
+                    )
+
+                    matched_df = filtered_df[filtered_df["Matched_Email"] != ""].copy()
+                    unmatched_df = filtered_df[filtered_df["Matched_Email"] == ""].copy()
+
+                    with st.expander(
+                        f"👀 Preview Guide Email Dispatch ({matched_df['Matched_Email'].nunique()} Guides Matched • {len(unmatched_df)} Unmatched Students)",
+                        expanded=False,
+                    ):
+                        if not matched_df.empty:
+                            st.markdown("**Matched Students Ready to Send:**")
+                            st.dataframe(
+                                matched_df[
+                                    ["Panel_Norm", "Reg_No", "Student_Name", "ERP_Norm", "Matched_Email", "Status", "Remarks"]
+                                ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Guide_ERP"}),
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+                        if not unmatched_df.empty:
+                            st.warning(
+                                "The following students could not be matched to a valid email in the 'Guides' tab. Add their Guide_ERP & Guide_Email to Google Sheets and click 'Refresh Status':"
+                            )
+                            st.dataframe(
+                                unmatched_df[
+                                    ["Panel_Norm", "Reg_No", "Student_Name", "ERP_Norm", "Guide_Name", "Remarks"]
+                                ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Extracted_ERP"}),
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+
+                    if send_guides_btn:
+                        if matched_df.empty:
+                            st.error("No guides have a matched email in the 'Guides' Google Sheet tab.")
+                        else:
+                            grouped = list(matched_df.groupby(["Matched_Email", "ERP_Norm"], sort=False))
+                            prog_bar = st.progress(0, text="Sending remarks emails to guides...")
+                            sent_ok = 0
+                            failed_list = []
+
+                            for i, ((g_email, g_erp), grp) in enumerate(grouped):
+                                g_display_name = (
+                                    str(grp.iloc[0]["Sheet_Guide_Name"]).strip()
+                                    or str(grp.iloc[0]["Guide_Name"]).strip()
+                                )
+                                rows_payload = grp.to_dict("records")
+                                try:
+                                    send_guide_remarks_email(g_email, g_display_name, g_erp, rows_payload)
+                                    sent_ok += 1
+                                    reg_list = ",".join(grp["Reg_No"].astype(str).tolist())
+                                    append_audit(
+                                        ss,
+                                        "GUIDE_REMARKS_EMAILED",
+                                        admin_actor,
+                                        ",".join(sorted(set(grp["Panel_Norm"].tolist()))),
+                                        reg_list,
+                                        f"ERP={g_erp}; To={g_email}; Count={len(rows_payload)}",
+                                    )
+                                except Exception as mail_err:
+                                    failed_list.append(f"{g_email} (ERP {g_erp}): {mail_err}")
+                                prog_bar.progress((i + 1) / len(grouped), text=f"Processed {i + 1}/{len(grouped)} guides...")
+
+                            prog_bar.empty()
+                            if sent_ok:
+                                st.success(f"✅ Successfully sent panel remarks emails to **{sent_ok}** guide(s)!")
+                            if failed_list:
+                                st.error("Failed to send to:\n- " + "\n- ".join(failed_list))
 
             if not panels_df.empty:
                 st.markdown("#### Panel Submission Overview")
