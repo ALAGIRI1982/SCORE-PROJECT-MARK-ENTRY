@@ -1395,6 +1395,12 @@ with tab_admin:
                     type=["xlsx", "xls"],
                 )
 
+            reset_marks_on_upload = st.checkbox(
+                "Initialize fresh Marks_Store & Submitted_Marks sheets (clear any previous review marks & panel locks)",
+                value=True,
+                key="reset_marks_on_upload",
+            )
+
             act_col1, act_col2 = st.columns([2, 1])
             with act_col1:
                 save_btn = st.button(
@@ -1449,7 +1455,7 @@ with tab_admin:
                     st.warning("Please upload both the Panel Schedule PDF and the two-sheet Evaluation Criteria Excel file.")
                 else:
                     try:
-                        with st.spinner("Parsing files and overwriting Google Sheets..."):
+                        with st.spinner("Parsing files and initializing Google Sheets..."):
                             panels_df, students_df = parse_schedule_pdf(pdf_file.read())
                             criteria_df = parse_criteria_file(crit_file)
 
@@ -1487,12 +1493,15 @@ with tab_admin:
                                 "Updated_By",
                                 "Updated_At",
                             ]
-                            get_or_create_worksheet(ss, "Marks_Store", marks_headers)
-                            get_or_create_worksheet(
-                                ss,
-                                "Submitted_Marks",
-                                ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
-                            )
+                            submitted_headers = ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
+
+                            if reset_marks_on_upload:
+                                overwrite_sheet_df(ss, "Marks_Store", pd.DataFrame(columns=marks_headers))
+                                overwrite_sheet_df(ss, "Submitted_Marks", pd.DataFrame(columns=submitted_headers))
+                            else:
+                                get_or_create_worksheet(ss, "Marks_Store", marks_headers)
+                                get_or_create_worksheet(ss, "Submitted_Marks", submitted_headers)
+
                             append_audit(
                                 ss,
                                 "MASTER_DATA_UPLOADED",
@@ -1500,12 +1509,18 @@ with tab_admin:
                                 "",
                                 "",
                                 f"Panels={len(panels_df)}, Students={len(students_df)}, "
-                                f"InHouseCriteria={len(inhouse_crit)}, OffCampusCriteria={len(offcampus_crit)}",
+                                f"InHouseCriteria={len(inhouse_crit)}, OffCampusCriteria={len(offcampus_crit)}, "
+                                f"FreshMarkSheets={reset_marks_on_upload}",
                             )
 
+                        fresh_note = (
+                            " Marks_Store & Submitted_Marks initialized as fresh sheets."
+                            if reset_marks_on_upload
+                            else ""
+                        )
                         st.success(
                             f"Saved {len(panels_df)} Panels, {len(students_df)} Students, "
-                            f"{len(inhouse_crit)} In-House Criteria, and {len(offcampus_crit)} Off-Campus Internship Criteria!"
+                            f"{len(inhouse_crit)} In-House Criteria, and {len(offcampus_crit)} Off-Campus Internship Criteria!{fresh_note}"
                         )
                     except Exception as parse_err:
                         st.error(f"Upload failed: {parse_err}")
