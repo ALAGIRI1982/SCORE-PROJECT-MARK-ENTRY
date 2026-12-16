@@ -403,6 +403,18 @@ SCOPES = [
 TYPE_INHOUSE = "In-House"
 TYPE_OFFCAMPUS = "Off-Campus Internship"
 
+SHEET_MARKS_INHOUSE = "Marks_InHouse"
+SHEET_MARKS_OFFCAMPUS = "Marks_OffCampus"
+
+
+def get_marks_sheet_name(project_type: str) -> str:
+    """Return dedicated Google Sheet tab name based on Project Type."""
+    return (
+        SHEET_MARKS_OFFCAMPUS
+        if normalize_project_type(project_type) == TYPE_OFFCAMPUS
+        else SHEET_MARKS_INHOUSE
+    )
+
 
 def send_otp_email(recipient_email: str, panel_no: str, otp_code: str):
     """Sends a 6-digit verification OTP to the panel in-charge email."""
@@ -597,7 +609,16 @@ def append_audit(spreadsheet, action, actor, panel="", reg_no="", details=""):
 
 
 def make_backup_workbook(spreadsheet):
-    names = ["Panels", "Students", "Criteria", "Guides", "Marks_Store", "Submitted_Marks", "Audit_Log"]
+    names = [
+        "Panels",
+        "Students",
+        "Criteria",
+        "Guides",
+        SHEET_MARKS_INHOUSE,
+        SHEET_MARKS_OFFCAMPUS,
+        "Submitted_Marks",
+        "Audit_Log",
+    ]
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
         for name in names:
@@ -647,15 +668,7 @@ def norm_erp(val) -> str:
 
 
 def extract_erp_from_guide_text(guide_text: str) -> str:
-    """
-    Extract ERP ID embedded inside the Guide Name cell from the PDF.
-    Handles formats like:
-      - '12345 - Dr. S. Kumar'
-      - 'Dr. S. Kumar (12345)'
-      - 'Dr. S. Kumar [ERP: 12345]'
-      - '12345 / Dr. S. Kumar'
-      - '12345'
-    """
+    """Extract ERP ID embedded inside the Guide Name cell from the PDF."""
     text = str(guide_text or "").strip()
     if not text:
         return ""
@@ -913,18 +926,6 @@ def build_criterion_col_label(row) -> str:
     return f"{row['Criterion_Name']} (Max {row['Max_Marks']})"
 
 
-def get_all_unique_criterion_cols(criteria_df: pd.DataFrame) -> list[str]:
-    """Return ordered list of unique criterion column names across all project types."""
-    if criteria_df.empty:
-        return []
-    seen = []
-    for _, r in criteria_df.iterrows():
-        col = build_criterion_col_label(r)
-        if col not in seen:
-            seen.append(col)
-    return seen
-
-
 def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.DataFrame:
     """Filter criteria rows for a specific Project Type ('In-House' or 'Off-Campus Internship')."""
     if criteria_df.empty:
@@ -934,6 +935,26 @@ def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.Da
         return criteria_df.copy()
     matched = criteria_df[criteria_df["Project_Type"].apply(normalize_project_type) == target].copy()
     return matched if not matched.empty else criteria_df.copy()
+
+
+def build_marks_headers_for_type(criteria_df: pd.DataFrame, project_type: str) -> list[str]:
+    """Build exact column headers for either Marks_InHouse or Marks_OffCampus."""
+    type_crit_cols = [
+        build_criterion_col_label(r)
+        for _, r in get_criteria_for_type(criteria_df, project_type).iterrows()
+    ]
+    return [
+        "Panel_No",
+        "Reg_No",
+        "Student_Name",
+        "Project_Type",
+        "Status",
+        *type_crit_cols,
+        "Total_Marks",
+        "Remarks",
+        "Updated_By",
+        "Updated_At",
+    ]
 
 
 def clear_panel_auth_state():
@@ -1166,22 +1187,11 @@ with tab_panel:
                 elif criteria_df.empty:
                     st.warning("Evaluation criteria have not been uploaded by Admin yet.")
                 else:
-                    all_crit_cols = get_all_unique_criterion_cols(criteria_df)
-                    base_cols = tuple(
-                        [
-                            "Panel_No",
-                            "Reg_No",
-                            "Student_Name",
-                            "Project_Type",
-                            "Status",
-                            *all_crit_cols,
-                            "Total_Marks",
-                            "Remarks",
-                            "Updated_By",
-                            "Updated_At",
-                        ]
-                    )
-                    marks_df = read_live_sheet("Marks_Store", base_cols)
+                    inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE)
+                    offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS)
+
+                    marks_inhouse_df = read_live_sheet(SHEET_MARKS_INHOUSE, tuple(inhouse_headers))
+                    marks_offcampus_df = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers))
                     guides_df = read_live_sheet("Guides", ("Guide_ERP", "Guide_Name", "Guide_Email"))
 
                     erp_lookup: dict[str, tuple[str, str]] = {}
@@ -1194,11 +1204,11 @@ with tab_panel:
                                 erp_lookup[erp_k] = (g_em, g_nm)
 
                     st.markdown(
-                        '<div class="section-card-teal"><h3>📝 Student Evaluation Entry (Auto-Loaded by Project Type)</h3></div>',
+                        '<div class="section-card-teal"><h3>📝 Student Evaluation Entry (Separate Storage per Project Type)</h3></div>',
                         unsafe_allow_html=True,
                     )
                     st.caption(
-                        "Criteria automatically adapt to each student's Project Type ('In-House' vs 'Off-Campus Internship'). Panel Remarks are mandatory. Save each student individually, then click Final Submit at the bottom."
+                        "In-House marks save to 'Marks_InHouse' and Off-Campus Internship marks save to 'Marks_OffCampus'. Panel Remarks are mandatory."
                     )
 
                     saved_count = 0
@@ -1213,14 +1223,26 @@ with tab_panel:
                         matched_guide_email, sheet_guide_name = erp_lookup.get(stu_erp, ("", ""))
                         display_guide_name = sheet_guide_name or stu_guide_raw
 
+                        target_sheet_name = get_marks_sheet_name(stu_proj_type)
+                        target_headers = (
+                            offcampus_headers
+                            if stu_proj_type == TYPE_OFFCAMPUS
+                            else inhouse_headers
+                        )
+                        target_marks_df = (
+                            marks_offcampus_df
+                            if stu_proj_type == TYPE_OFFCAMPUS
+                            else marks_inhouse_df
+                        )
+
                         stu_criteria_df = get_criteria_for_type(criteria_df, stu_proj_type)
                         crit_records = stu_criteria_df.to_dict("records")
                         num_cols = min(4, max(1, len(crit_records)))
                         max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
 
-                        existing = marks_df[
-                            (marks_df["Reg_No"].astype(str).str.strip() == reg_no)
-                            & (marks_df["Panel_No"].apply(norm_panel) == official_panel_no)
+                        existing = target_marks_df[
+                            (target_marks_df["Reg_No"].astype(str).str.strip() == reg_no)
+                            & (target_marks_df["Panel_No"].apply(norm_panel) == official_panel_no)
                         ]
                         prev_row = existing.iloc[0].to_dict() if not existing.empty else {}
                         prev_status = str(prev_row.get("Status", "")).upper()
@@ -1243,11 +1265,10 @@ with tab_panel:
                                 else "ptype-pill-inhouse"
                             )
                             st.markdown(
-                                f'<div class="{pill_cls}">📂 Rubric Loaded: {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f})</div>',
+                                f'<div class="{pill_cls}">📂 Rubric Loaded: {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name})</div>',
                                 unsafe_allow_html=True,
                             )
 
-                            # Display Guide Info & Email Checkbox inside the Student Card
                             if matched_guide_email:
                                 send_guide_mail_chk = st.checkbox(
                                     f"📧 Send Panel Remarks to Guide: {display_guide_name or 'Guide'} ({matched_guide_email})",
@@ -1268,7 +1289,7 @@ with tab_panel:
                                 disabled=is_locked,
                             )
 
-                            entered_scores = {col: "N/A" for col in all_crit_cols}
+                            entered_scores = {}
                             total_val = 0.0
 
                             for row_start in range(0, len(crit_records), num_cols):
@@ -1347,14 +1368,21 @@ with tab_panel:
                                                 "Updated_By": active_user,
                                                 "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                                             }
-                                            upsert_record(ss, "Marks_Store", list(base_cols), "Reg_No", reg_no, new_record)
+                                            upsert_record(
+                                                ss,
+                                                target_sheet_name,
+                                                target_headers,
+                                                "Reg_No",
+                                                reg_no,
+                                                new_record,
+                                            )
                                             append_audit(
                                                 ss,
                                                 "MARKS_SAVED",
                                                 active_user,
                                                 official_panel_no,
                                                 reg_no,
-                                                f"Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
+                                                f"Sheet={target_sheet_name}; Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
                                             )
 
                                             if send_guide_mail_chk and matched_guide_email:
@@ -1385,14 +1413,16 @@ with tab_panel:
                                                         f"ERP={stu_erp}; To={matched_guide_email}",
                                                     )
                                                     st.success(
-                                                        f"Saved marks for {reg_no} and emailed panel remarks to {matched_guide_email}!"
+                                                        f"Saved marks to {target_sheet_name} for {reg_no} and emailed remarks to {matched_guide_email}!"
                                                     )
                                                 except Exception as mail_err:
                                                     st.warning(
-                                                        f"Marks saved for {reg_no}, but failed to send email to {matched_guide_email}: {mail_err}"
+                                                        f"Marks saved to {target_sheet_name} for {reg_no}, but failed to send email to {matched_guide_email}: {mail_err}"
                                                     )
                                             else:
-                                                st.success(f"Saved {stu_proj_type} marks for {reg_no} ({stu_name}).")
+                                                st.success(
+                                                    f"Saved {stu_proj_type} marks for {reg_no} ({stu_name}) in {target_sheet_name}."
+                                                )
                                             time.sleep(0.8)
                                             st.rerun()
 
@@ -1520,7 +1550,7 @@ with tab_admin:
                 )
 
             reset_marks_on_upload = st.checkbox(
-                "Initialize fresh Marks_Store & Submitted_Marks sheets (clear any previous review marks & panel locks)",
+                "Initialize fresh Marks_InHouse & Marks_OffCampus sheets (clear any previous review marks & panel locks)",
                 value=True,
                 key="reset_marks_on_upload",
             )
@@ -1557,7 +1587,15 @@ with tab_admin:
                 c_yes, c_no = st.columns(2)
                 with c_yes:
                     if st.button("⚠️ Confirm permanent reset", type="primary", disabled=not confirm_reset):
-                        for tname in ["Panels", "Students", "Criteria", "Marks_Store", "Submitted_Marks", "Audit_Log"]:
+                        for tname in [
+                            "Panels",
+                            "Students",
+                            "Criteria",
+                            SHEET_MARKS_INHOUSE,
+                            SHEET_MARKS_OFFCAMPUS,
+                            "Submitted_Marks",
+                            "Audit_Log",
+                        ]:
                             try:
                                 run_with_retry(ss.worksheet(tname).clear)
                             except WorksheetNotFound:
@@ -1579,7 +1617,7 @@ with tab_admin:
                     st.warning("Please upload both the Panel Schedule PDF and the two-sheet Evaluation Criteria Excel file.")
                 else:
                     try:
-                        with st.spinner("Parsing files and initializing Google Sheets..."):
+                        with st.spinner("Parsing files and initializing separate Google Sheets..."):
                             panels_df, students_df = parse_schedule_pdf(pdf_file.read())
                             criteria_df = parse_criteria_file(crit_file)
 
@@ -1605,26 +1643,17 @@ with tab_admin:
                             overwrite_sheet_df(ss, "Criteria", criteria_df)
                             get_or_create_worksheet(ss, "Guides", ["Guide_ERP", "Guide_Name", "Guide_Email"])
 
-                            all_crit_cols = get_all_unique_criterion_cols(criteria_df)
-                            marks_headers = [
-                                "Panel_No",
-                                "Reg_No",
-                                "Student_Name",
-                                "Project_Type",
-                                "Status",
-                                *all_crit_cols,
-                                "Total_Marks",
-                                "Remarks",
-                                "Updated_By",
-                                "Updated_At",
-                            ]
+                            inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE)
+                            offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS)
                             submitted_headers = ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
 
                             if reset_marks_on_upload:
-                                overwrite_sheet_df(ss, "Marks_Store", pd.DataFrame(columns=marks_headers))
+                                overwrite_sheet_df(ss, SHEET_MARKS_INHOUSE, pd.DataFrame(columns=inhouse_headers))
+                                overwrite_sheet_df(ss, SHEET_MARKS_OFFCAMPUS, pd.DataFrame(columns=offcampus_headers))
                                 overwrite_sheet_df(ss, "Submitted_Marks", pd.DataFrame(columns=submitted_headers))
                             else:
-                                get_or_create_worksheet(ss, "Marks_Store", marks_headers)
+                                get_or_create_worksheet(ss, SHEET_MARKS_INHOUSE, inhouse_headers)
+                                get_or_create_worksheet(ss, SHEET_MARKS_OFFCAMPUS, offcampus_headers)
                                 get_or_create_worksheet(ss, "Submitted_Marks", submitted_headers)
 
                             append_audit(
@@ -1639,7 +1668,7 @@ with tab_admin:
                             )
 
                         fresh_note = (
-                            " Marks_Store & Submitted_Marks initialized as fresh sheets."
+                            f" {SHEET_MARKS_INHOUSE} & {SHEET_MARKS_OFFCAMPUS} initialized as separate fresh sheets."
                             if reset_marks_on_upload
                             else ""
                         )
@@ -1664,12 +1693,25 @@ with tab_admin:
             submitted_df = read_live_sheet(
                 "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
             )
-            marks_df = read_live_sheet(
-                "Marks_Store", ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks")
+            inhouse_headers_admin = (
+                build_marks_headers_for_type(criteria_master, TYPE_INHOUSE)
+                if not criteria_master.empty
+                else ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
             )
-            guides_df = read_live_sheet(
-                "Guides", ("Guide_ERP", "Guide_Name", "Guide_Email")
+            offcampus_headers_admin = (
+                build_marks_headers_for_type(criteria_master, TYPE_OFFCAMPUS)
+                if not criteria_master.empty
+                else ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
             )
+            marks_inhouse_admin = read_live_sheet(SHEET_MARKS_INHOUSE, tuple(inhouse_headers_admin))
+            marks_offcampus_admin = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers_admin))
+            guides_df = read_live_sheet("Guides", ("Guide_ERP", "Guide_Name", "Guide_Email"))
+
+            # Combine summary columns across both dedicated sheets for KPIs, search, and guide emails
+            common_summary_cols = ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks", "Updated_By", "Updated_At"]
+            ih_sub = marks_inhouse_admin[[c for c in common_summary_cols if c in marks_inhouse_admin.columns]].copy()
+            oc_sub = marks_offcampus_admin[[c for c in common_summary_cols if c in marks_offcampus_admin.columns]].copy()
+            combined_marks_summary = pd.concat([ih_sub, oc_sub], ignore_index=True)
 
             submitted_norms = set(submitted_df["Panel_No"].apply(norm_panel).tolist())
             pending_df = panels_df[
@@ -1683,14 +1725,14 @@ with tab_admin:
             total_students = len(students_master)
             evaluated_students = (
                 len(
-                    marks_df[
-                        marks_df.get("Status", pd.Series(dtype=str))
+                    combined_marks_summary[
+                        combined_marks_summary.get("Status", pd.Series(dtype=str))
                         .astype(str)
                         .str.upper()
                         .isin(["PRESENT", "AB"])
                     ]
                 )
-                if not marks_df.empty and "Status" in marks_df.columns
+                if not combined_marks_summary.empty and "Status" in combined_marks_summary.columns
                 else 0
             )
             submitted_count = len(submitted_norms)
@@ -1722,26 +1764,12 @@ with tab_admin:
             with e_col1:
                 excel_buf = io.BytesIO()
                 with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
-                    marks_df.to_excel(writer, index=False, sheet_name="Master_Marks")
-
-                    if not marks_df.empty and "Project_Type" in marks_df.columns and not criteria_master.empty:
-                        for ptype, sheet_title in ((TYPE_INHOUSE, "In_House_Marks"), (TYPE_OFFCAMPUS, "Off_Campus_Marks")):
-                            sub_df = marks_df[marks_df["Project_Type"].apply(normalize_project_type) == ptype].copy()
-                            type_crit_cols = [
-                                build_criterion_col_label(r)
-                                for _, r in get_criteria_for_type(criteria_master, ptype).iterrows()
-                            ]
-                            keep_cols = [
-                                c
-                                for c in ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", *type_crit_cols, "Total_Marks", "Remarks", "Updated_By", "Updated_At"]
-                                if c in sub_df.columns
-                            ]
-                            sub_df[keep_cols].to_excel(writer, index=False, sheet_name=sheet_title)
-
+                    marks_inhouse_admin.to_excel(writer, index=False, sheet_name="In_House_Marks")
+                    marks_offcampus_admin.to_excel(writer, index=False, sheet_name="Off_Campus_Marks")
                     submitted_df.to_excel(writer, index=False, sheet_name="Submitted_Panels")
                     pending_df.to_excel(writer, index=False, sheet_name="Pending_Panels")
                 st.download_button(
-                    label=f"📥 Export Master Marks ({len(submitted_norms)} Submitted)",
+                    label=f"📥 Export Marks Workbook ({len(submitted_norms)} Submitted)",
                     data=excel_buf.getvalue(),
                     file_name=f"VIT_SCORE_Master_Marks_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1771,10 +1799,10 @@ with tab_admin:
                 unsafe_allow_html=True,
             )
             st.caption(
-                "Matches each student's extracted Guide ERP ID against the 'Guides' tab in Google Sheets (columns: Guide_ERP, Guide_Name, Guide_Email) and sends one consolidated remarks email per guide."
+                "Combines evaluated remarks from both 'Marks_InHouse' and 'Marks_OffCampus', matches Guide ERP ID against the 'Guides' tab, and sends one consolidated email per guide."
             )
 
-            if students_master.empty or marks_df.empty:
+            if students_master.empty or combined_marks_summary.empty:
                 st.info("Upload student schedule and wait for panel evaluations before emailing guides.")
             else:
                 erp_lookup_admin: dict[str, tuple[str, str]] = {}
@@ -1794,7 +1822,7 @@ with tab_admin:
                     axis=1,
                 )
 
-                marks_clean = marks_df.copy()
+                marks_clean = combined_marks_summary.copy()
                 marks_clean["Reg_Clean"] = marks_clean["Reg_No"].astype(str).str.strip().str.upper()
                 if "Remarks" not in marks_clean.columns:
                     marks_clean["Remarks"] = ""
@@ -1870,7 +1898,7 @@ with tab_admin:
                             st.markdown("**Matched Students Ready to Send:**")
                             st.dataframe(
                                 matched_df[
-                                    ["Panel_Norm", "Reg_No", "Student_Name", "ERP_Norm", "Matched_Email", "Status", "Remarks"]
+                                    ["Panel_Norm", "Reg_No", "Student_Name", "Project_Type", "ERP_Norm", "Matched_Email", "Status", "Remarks"]
                                 ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Guide_ERP"}),
                                 use_container_width=True,
                                 hide_index=True,
@@ -1881,7 +1909,7 @@ with tab_admin:
                             )
                             st.dataframe(
                                 unmatched_df[
-                                    ["Panel_Norm", "Reg_No", "Student_Name", "ERP_Norm", "Guide_Name", "Remarks"]
+                                    ["Panel_Norm", "Reg_No", "Student_Name", "Project_Type", "ERP_Norm", "Guide_Name", "Remarks"]
                                 ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Extracted_ERP"}),
                                 use_container_width=True,
                                 hide_index=True,
@@ -1936,8 +1964,8 @@ with tab_admin:
                     "Search student by Register Number or Name", key="admin_student_search"
                 )
                 if search_student.strip():
-                    student_results = marks_df[
-                        marks_df.apply(
+                    student_results = combined_marks_summary[
+                        combined_marks_summary.apply(
                             lambda row: search_student.lower()
                             in " ".join(str(v).lower() for v in row.values),
                             axis=1,
