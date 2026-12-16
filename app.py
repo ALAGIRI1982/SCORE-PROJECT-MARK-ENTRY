@@ -1,4 +1,4 @@
-"""VIT SCORE Project Review Evaluation Portal.
+"""VIT SCORE Project Review Evaluation Portal
 
 Required Streamlit secrets:
 [gcp_service_account]  # standard Google service-account JSON fields
