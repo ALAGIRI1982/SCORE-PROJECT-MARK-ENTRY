@@ -15,6 +15,7 @@ SMTP_PASSWORD = "your-16-char-app-password"
 
 Share the Google Sheet with the service-account email as Editor.
 Google Sheet tab 'Guides' columns: Guide_ERP | Guide_Name | Guide_Email
+Criteria Excel tabs: 'In-House', 'Off-Campus Internship', and 'Guide' (or 'guide')
 """
 import io
 import re
@@ -403,6 +404,7 @@ SCOPES = [
 
 TYPE_INHOUSE = "In-House"
 TYPE_OFFCAMPUS = "Off-Campus Internship"
+TYPE_ALL = "All"
 
 SHEET_MARKS_INHOUSE = "Marks_InHouse"
 SHEET_MARKS_OFFCAMPUS = "Marks_OffCampus"
@@ -598,7 +600,6 @@ def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
             raise ValueError(f"Missing key column {key_column} in {title}.")
         key_idx = current_headers.index(key_column)
 
-        # Normalized map ensures criterion scores always write even if sheet headers had subtle spacing differences
         norm_record = {norm_col_key(k): v for k, v in record.items()}
 
         matches = [
@@ -710,13 +711,15 @@ def extract_erp_from_guide_text(guide_text: str) -> str:
 
 
 def normalize_project_type(val) -> str:
-    """Canonicalize Project Type or Sheet Name into 'In-House' or 'Off-Campus Internship'."""
+    """Canonicalize Project Type or Sheet Name into 'In-House', 'Off-Campus Internship', or 'All'."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return TYPE_INHOUSE
     s = str(val).strip()
     if not s or s.lower() == "nan":
         return TYPE_INHOUSE
     norm = re.sub(r"[^a-z]", "", s.lower())
+    if norm == "all":
+        return TYPE_ALL
     if any(k in norm for k in ("offcampus", "internship", "offsite")):
         return TYPE_OFFCAMPUS
     if any(k in norm for k in ("inhouse", "internal")):
@@ -914,22 +917,28 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
 def parse_criteria_file(uploaded_file) -> pd.DataFrame:
     """
     Parse an Excel workbook with sheets:
-      - Required: 'In-House' and 'Off-Campus Internship' (for Panel evaluation)
-      - Optional: 'Guide In-House' and 'Guide Off-Campus Internship' (for Guide evaluation;
-        if omitted, Guide uses the corresponding 'In-House' / 'Off-Campus Internship' rubric).
+      - Required Panel sheets: 'In-House' and 'Off-Campus Internship'
+      - Guide sheet: 'Guide' (or 'guide') for a shared guide rubric across all students,
+        OR separate 'Guide In-House' and 'Guide Off-Campus Internship' sheets.
+        If no Guide sheet is found, falls back to Panel rubrics.
     """
     name = uploaded_file.name.lower()
     if name.endswith(".csv"):
         raise ValueError(
-            "Please upload an Excel (.xlsx / .xls) Criteria file containing 'In-House' and 'Off-Campus Internship' sheets."
+            "Please upload an Excel (.xlsx / .xls) Criteria file containing 'In-House', 'Off-Campus Internship', and 'Guide' sheets."
         )
 
     xls = pd.ExcelFile(uploaded_file)
     panel_sheets: dict[str, str] = {}
     guide_sheets: dict[str, str] = {}
+    single_guide_sheet: str | None = None
 
     for sheet_name in xls.sheet_names:
         norm = re.sub(r"[^a-z]", "", sheet_name.lower())
+        if norm in {"guide", "guiderubric", "guidecriteria", "guidemarks"}:
+            single_guide_sheet = sheet_name
+            continue
+
         is_guide_sheet = norm.startswith("guide")
         if any(k in norm for k in ("offcampus", "internship", "offsite")):
             if is_guide_sheet:
@@ -956,14 +965,23 @@ def parse_criteria_file(uploaded_file) -> pd.DataFrame:
     all_rows.extend(_parse_single_criteria_df(inhouse_df, TYPE_INHOUSE, "IH_C", evaluator="Panel"))
     all_rows.extend(_parse_single_criteria_df(offcampus_df, TYPE_OFFCAMPUS, "OC_C", evaluator="Panel"))
 
-    # Optional Guide-specific criteria sheets; fallback to Panel sheets if not present
-    g_ih_sheet = guide_sheets.get(TYPE_INHOUSE, panel_sheets[TYPE_INHOUSE])
-    g_oc_sheet = guide_sheets.get(TYPE_OFFCAMPUS, panel_sheets[TYPE_OFFCAMPUS])
-    g_inhouse_df = pd.read_excel(xls, sheet_name=g_ih_sheet)
-    g_offcampus_df = pd.read_excel(xls, sheet_name=g_oc_sheet)
+    # Guide rubrics: 1) Single 'Guide'/'guide' tab -> Project_Type='All'
+    #                2) Separate 'Guide In-House' / 'Guide Off-Campus Internship' tabs
+    #                3) Fallback to Panel rubrics if no Guide tab exists
+    if single_guide_sheet is not None:
+        g_all_df = pd.read_excel(xls, sheet_name=single_guide_sheet)
+        g_rows = _parse_single_criteria_df(g_all_df, TYPE_ALL, "G_C", evaluator="Guide")
+        if not g_rows:
+            raise ValueError(f"The '{single_guide_sheet}' tab in the Criteria Excel has no valid criterion rows.")
+        all_rows.extend(g_rows)
+    else:
+        g_ih_sheet = guide_sheets.get(TYPE_INHOUSE, panel_sheets[TYPE_INHOUSE])
+        g_oc_sheet = guide_sheets.get(TYPE_OFFCAMPUS, panel_sheets[TYPE_OFFCAMPUS])
+        g_inhouse_df = pd.read_excel(xls, sheet_name=g_ih_sheet)
+        g_offcampus_df = pd.read_excel(xls, sheet_name=g_oc_sheet)
 
-    all_rows.extend(_parse_single_criteria_df(g_inhouse_df, TYPE_INHOUSE, "GIH_C", evaluator="Guide"))
-    all_rows.extend(_parse_single_criteria_df(g_offcampus_df, TYPE_OFFCAMPUS, "GOC_C", evaluator="Guide"))
+        all_rows.extend(_parse_single_criteria_df(g_inhouse_df, TYPE_INHOUSE, "GIH_C", evaluator="Guide"))
+        all_rows.extend(_parse_single_criteria_df(g_offcampus_df, TYPE_OFFCAMPUS, "GOC_C", evaluator="Guide"))
 
     return pd.DataFrame(all_rows, columns=["Evaluator", "Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"])
 
@@ -993,8 +1011,18 @@ def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str, evaluato
 
     if "Project_Type" not in df.columns or (df["Project_Type"].astype(str).str.strip() == "").all():
         return df.copy()
+
+    # 1. Exact project-type match (e.g., 'In-House' or 'Off-Campus Internship')
     matched = df[df["Project_Type"].apply(normalize_project_type) == target_type].copy()
-    return matched if not matched.empty else df.copy()
+    if not matched.empty:
+        return matched
+
+    # 2. Universal 'All' match (used when a single 'Guide' / 'guide' tab is uploaded)
+    universal = df[df["Project_Type"].apply(normalize_project_type) == TYPE_ALL].copy()
+    if not universal.empty:
+        return universal
+
+    return df.copy()
 
 
 def build_marks_headers_for_type(criteria_df: pd.DataFrame, project_type: str, evaluator: str = "Panel") -> list[str]:
@@ -1790,7 +1818,7 @@ with tab_guide:
                         unsafe_allow_html=True,
                     )
                     st.caption(
-                        "Guide marks save separately to 'Guide_Marks_InHouse' and 'Guide_Marks_OffCampus'. Press Tab to move across fields smoothly. Cells turn red if marks exceed Max."
+                        "Guide marks use the 'Guide' rubric from the Criteria file and save to 'Guide_Marks_InHouse' / 'Guide_Marks_OffCampus'. Press Tab to move across fields smoothly. Cells turn red if marks exceed Max."
                     )
 
                     g_saved_count = 0
@@ -1843,7 +1871,7 @@ with tab_guide:
                                 else "ptype-pill-inhouse"
                             )
                             st.markdown(
-                                f'<div class="{pill_cls}">📂 Guide Rubric: {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name})</div>',
+                                f'<div class="{pill_cls}">📂 Guide Rubric ({stu_proj_type}): {len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name}</div>',
                                 unsafe_allow_html=True,
                             )
 
@@ -2092,7 +2120,7 @@ with tab_admin:
                 pdf_file = st.file_uploader("1. Upload Panel Schedule PDF", type=["pdf"])
             with u_col2:
                 crit_file = st.file_uploader(
-                    "2. Upload Criteria Excel (Sheets: 'In-House' & 'Off-Campus Internship'; optional 'Guide In-House' / 'Guide Off-Campus Internship')",
+                    "2. Upload Criteria Excel (Sheets: 'In-House', 'Off-Campus Internship', and 'Guide')",
                     type=["xlsx", "xls"],
                 )
 
@@ -2173,6 +2201,9 @@ with tab_admin:
 
                             inhouse_crit = get_criteria_for_type(criteria_df, TYPE_INHOUSE, evaluator="Panel")
                             offcampus_crit = get_criteria_for_type(criteria_df, TYPE_OFFCAMPUS, evaluator="Panel")
+                            guide_crit = criteria_df[
+                                criteria_df["Evaluator"].astype(str).str.strip().str.lower() == "guide"
+                            ].copy()
 
                             if panels_df.empty or students_df.empty or inhouse_crit.empty or offcampus_crit.empty:
                                 st.error(
@@ -2186,6 +2217,10 @@ with tab_admin:
                             for ptype_label, sub_crit in ((TYPE_INHOUSE, inhouse_crit), (TYPE_OFFCAMPUS, offcampus_crit)):
                                 if sub_crit["Criterion_Name"].astype(str).str.strip().duplicated().any():
                                     st.error(f"Upload cancelled: criterion names inside '{ptype_label}' sheet must be unique.")
+                                    st.stop()
+                            for g_ptype, g_sub in guide_crit.groupby("Project_Type"):
+                                if g_sub["Criterion_Name"].astype(str).str.strip().duplicated().any():
+                                    st.error(f"Upload cancelled: criterion names inside Guide ({g_ptype}) sheet must be unique.")
                                     st.stop()
 
                             overwrite_sheet_df(ss, "Panels", panels_df)
@@ -2223,12 +2258,13 @@ with tab_admin:
                                 "",
                                 f"Panels={len(panels_df)}, Students={len(students_df)}, "
                                 f"InHouseCriteria={len(inhouse_crit)}, OffCampusCriteria={len(offcampus_crit)}, "
-                                f"FreshMarkSheets={reset_marks_on_upload}",
+                                f"GuideCriteria={len(guide_crit)}, FreshMarkSheets={reset_marks_on_upload}",
                             )
 
                         st.success(
                             f"Saved {len(panels_df)} Panels, {len(students_df)} Students, "
-                            f"{len(inhouse_crit)} In-House Criteria, and {len(offcampus_crit)} Off-Campus Internship Criteria!"
+                            f"{len(inhouse_crit)} In-House Criteria, {len(offcampus_crit)} Off-Campus Internship Criteria, "
+                            f"and {len(guide_crit)} Guide Criteria!"
                         )
                     except Exception as parse_err:
                         st.error(f"Upload failed: {parse_err}")
