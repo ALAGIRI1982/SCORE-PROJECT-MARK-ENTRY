@@ -1650,7 +1650,7 @@ with tab_guide:
         )
         st.warning(
             "Guide Mark Entry is currently **disabled** by the Administrator. "
-            "Please wait until the Admin enables Guide Mark Entry, then click Refresh below."
+            "Please wait until the Admin enables Guide Mark Entry, then click Check Again below."
         )
         if st.button("🔄 Check Again", key="guide_check_enabled_btn"):
             st.cache_data.clear()
@@ -2440,4 +2440,313 @@ with tab_admin:
                 )
             with d2:
                 st.markdown(
-                    f'<div class="kpi-card kpi-amber"><div class="
+                    f'<div class="kpi-card kpi-amber"><div class="kpi-label">⏳ Pending Panels</div><div class="kpi-value">{pending_count}</div></div>',
+                    unsafe_allow_html=True,
+                )
+            with d3:
+                st.markdown(
+                    f'<div class="kpi-card kpi-emerald"><div class="kpi-label">👨‍🏫 Guides Submitted</div><div class="kpi-value">{guides_submitted_count}</div></div>',
+                    unsafe_allow_html=True,
+                )
+            with d4:
+                st.markdown(
+                    f'<div class="kpi-card kpi-cyan"><div class="kpi-label">🎓 Panel Evaluated</div><div class="kpi-value">{evaluated_students} / {total_students}</div></div>',
+                    unsafe_allow_html=True,
+                )
+
+            e_col1, e_col2, e_col3 = st.columns(3)
+            with e_col1:
+                excel_buf = io.BytesIO()
+                with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
+                    marks_inhouse_admin.to_excel(writer, index=False, sheet_name="Panel_InHouse_Marks")
+                    marks_offcampus_admin.to_excel(writer, index=False, sheet_name="Panel_OffCampus_Marks")
+                    g_marks_inhouse_admin.to_excel(writer, index=False, sheet_name="Guide_InHouse_Marks")
+                    g_marks_offcampus_admin.to_excel(writer, index=False, sheet_name="Guide_OffCampus_Marks")
+                    submitted_df.to_excel(writer, index=False, sheet_name="Submitted_Panels")
+                    pending_df.to_excel(writer, index=False, sheet_name="Pending_Panels")
+                    submitted_guide_admin_df.to_excel(writer, index=False, sheet_name="Submitted_Guides")
+                st.download_button(
+                    label=f"📥 Export Master Marks Workbook ({len(submitted_norms)} Panels • {guides_submitted_count} Guides)",
+                    data=excel_buf.getvalue(),
+                    file_name=f"VIT_SCORE_Master_Marks_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
+
+            with e_col2:
+                pend_csv = pending_df.to_csv(index=False).encode("utf-8")
+                st.download_button(
+                    label=f"📋 Download Pending In-charges ({len(pending_df)})",
+                    data=pend_csv,
+                    file_name="VIT_SCORE_Pending_Panels.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+
+            with e_col3:
+                if st.button("🔄 Refresh Status", use_container_width=True):
+                    st.cache_data.clear()
+                    st.rerun()
+
+            # ---------------------------------------------------------
+            # ADMIN ONE-CLICK GUIDE REMARKS EMAIL DISPATCH
+            # ---------------------------------------------------------
+            st.markdown(
+                '<div class="section-card"><h3>📧 One-Click Send Panel Remarks to Guides (Admin Control)</h3></div>',
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                "Once all panels finalize their marks and remarks, click once below to match each student's Guide ERP ID against the 'Guides' tab (Guide_ERP, Guide_Name, Guide_Email) and send one consolidated remarks email per guide."
+            )
+
+            all_panels_submitted = len(panels_df) > 0 and pending_count == 0
+            if all_panels_submitted:
+                st.success(
+                    f"✅ All {len(panels_df)} panels have submitted their marks & remarks! Ready for one-click guide email dispatch."
+                )
+                allow_dispatch = True
+            else:
+                st.warning(
+                    f"⏳ {pending_count} of {len(panels_df)} panel(s) are still pending final submission. "
+                    "The one-click button unlocks automatically once all panels submit."
+                )
+                allow_dispatch = st.checkbox(
+                    "Admin Override: Allow sending remarks for currently submitted panels before all panels finish",
+                    value=False,
+                    key="admin_override_guide_mail",
+                )
+
+            if students_master.empty or combined_marks_summary.empty:
+                st.info("Upload student schedule and wait for panel evaluations before emailing guides.")
+            else:
+                erp_lookup_admin: dict[str, tuple[str, str]] = {}
+                if not guides_df.empty:
+                    for _, gr in guides_df.iterrows():
+                        erp_key = norm_erp(gr.get("Guide_ERP", ""))
+                        g_email = str(gr.get("Guide_Email", "")).replace("'", "").strip().lower()
+                        g_name = str(gr.get("Guide_Name", "")).strip()
+                        if erp_key and "@" in g_email:
+                            erp_lookup_admin[erp_key] = (g_email, g_name)
+
+                stu_clean = students_master.copy()
+                stu_clean["Reg_Clean"] = stu_clean["Reg_No"].astype(str).str.strip().str.upper()
+                stu_clean["Panel_Norm"] = stu_clean["Panel_No"].apply(norm_panel)
+                stu_clean["ERP_Norm"] = stu_clean.apply(
+                    lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
+                    axis=1,
+                )
+
+                marks_clean = combined_marks_summary.copy()
+                marks_clean["Reg_Clean"] = marks_clean["Reg_No"].astype(str).str.strip().str.upper()
+                if "Remarks" not in marks_clean.columns:
+                    marks_clean["Remarks"] = ""
+                if "Status" not in marks_clean.columns:
+                    marks_clean["Status"] = ""
+
+                merged_remarks = pd.merge(
+                    stu_clean,
+                    marks_clean[["Reg_Clean", "Status", "Remarks"]],
+                    on="Reg_Clean",
+                    how="inner",
+                )
+                filtered_df = merged_remarks[
+                    (merged_remarks["Panel_Norm"].isin(submitted_norms))
+                    & (merged_remarks["Status"].astype(str).str.upper().isin(["PRESENT", "AB"]))
+                ].copy()
+
+                if filtered_df.empty:
+                    st.info("No finalized panel evaluations available yet for guide email dispatch.")
+                else:
+                    filtered_df["Matched_Email"] = filtered_df["ERP_Norm"].apply(
+                        lambda e: erp_lookup_admin.get(e, ("", ""))[0]
+                    )
+                    filtered_df["Sheet_Guide_Name"] = filtered_df["ERP_Norm"].apply(
+                        lambda e: erp_lookup_admin.get(e, ("", ""))[1]
+                    )
+
+                    matched_df = filtered_df[filtered_df["Matched_Email"] != ""].copy()
+                    unmatched_df = filtered_df[filtered_df["Matched_Email"] == ""].copy()
+
+                    with st.expander(
+                        f"👀 Preview Consolidated Guide Dispatch ({matched_df['Matched_Email'].nunique()} Guides Matched • {len(unmatched_df)} Unmatched Students)",
+                        expanded=False,
+                    ):
+                        if not matched_df.empty:
+                            st.markdown("**Matched Students Ready to Send:**")
+                            st.dataframe(
+                                matched_df[
+                                    ["Panel_Norm", "Reg_No", "Student_Name", "Project_Type", "ERP_Norm", "Matched_Email", "Status", "Remarks"]
+                                ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Guide_ERP"}),
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+                        if not unmatched_df.empty:
+                            st.warning(
+                                "The following students could not be matched to an email in the 'Guides' tab. Add their Guide_ERP & Guide_Email to Google Sheets and click 'Refresh Status':"
+                            )
+                            st.dataframe(
+                                unmatched_df[
+                                    ["Panel_Norm", "Reg_No", "Student_Name", "Project_Type", "ERP_Norm", "Guide_Name", "Remarks"]
+                                ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Extracted_ERP"}),
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+
+                    if st.button(
+                        f"📨 One-Click: Send All Panel Remarks to {matched_df['Matched_Email'].nunique()} Guide(s)",
+                        type="primary",
+                        disabled=(not allow_dispatch or matched_df.empty),
+                        use_container_width=True,
+                    ):
+                        grouped = list(matched_df.groupby(["Matched_Email", "ERP_Norm"], sort=False))
+                        prog_bar = st.progress(0, text="Sending consolidated remarks emails to guides...")
+                        sent_ok = 0
+                        failed_list = []
+
+                        for i, ((g_email, g_erp), grp) in enumerate(grouped):
+                            g_display_name = (
+                                str(grp.iloc[0]["Sheet_Guide_Name"]).strip()
+                                or str(grp.iloc[0]["Guide_Name"]).strip()
+                            )
+                            rows_payload = grp.to_dict("records")
+                            try:
+                                send_guide_remarks_email(g_email, g_display_name, g_erp, rows_payload)
+                                sent_ok += 1
+                                reg_list = ",".join(grp["Reg_No"].astype(str).tolist())
+                                append_audit(
+                                    ss,
+                                    "GUIDE_REMARKS_EMAILED_ALL",
+                                    admin_actor,
+                                    ",".join(sorted(set(grp["Panel_Norm"].tolist()))),
+                                    reg_list,
+                                    f"ERP={g_erp}; To={g_email}; Count={len(rows_payload)}",
+                                )
+                            except Exception as mail_err:
+                                failed_list.append(f"{g_email} (ERP {g_erp}): {mail_err}")
+                            prog_bar.progress((i + 1) / len(grouped), text=f"Processed {i + 1}/{len(grouped)} guides...")
+
+                        prog_bar.empty()
+                        if sent_ok:
+                            st.success(f"✅ Successfully sent consolidated panel remarks emails to **{sent_ok}** guide(s)!")
+                        if failed_list:
+                            st.error("Failed to send to:\n- " + "\n- ".join(failed_list))
+
+            if not panels_df.empty:
+                st.markdown("#### Panel Submission Overview")
+                overview = panels_df[["Panel_No", "Incharge_Name", "Incharge_Username"]].copy()
+                overview["Panel_No"] = overview["Panel_No"].apply(norm_panel)
+                overview["Submission_Status"] = overview["Panel_No"].apply(
+                    lambda p: "✅ SUBMITTED" if norm_panel(p) in submitted_norms else "⏳ PENDING"
+                )
+                st.dataframe(overview, use_container_width=True, hide_index=True)
+                search_student = st.text_input(
+                    "Search student by Register Number or Name", key="admin_student_search"
+                )
+                if search_student.strip():
+                    student_results = combined_marks_summary[
+                        combined_marks_summary.apply(
+                            lambda row: search_student.lower()
+                            in " ".join(str(v).lower() for v in row.values),
+                            axis=1,
+                        )
+                    ]
+                    st.dataframe(student_results, use_container_width=True, hide_index=True)
+
+            try:
+                audit_df = _fetch_sheet_raw(
+                    "Audit_Log", ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"]
+                )
+                if not audit_df.empty:
+                    with st.expander("🧾 View Audit Log"):
+                        st.dataframe(audit_df.tail(200).iloc[::-1], use_container_width=True, hide_index=True)
+                        st.download_button(
+                            "Download Audit Log CSV",
+                            audit_df.to_csv(index=False).encode("utf-8"),
+                            file_name="VIT_SCORE_Audit_Log.csv",
+                            mime="text/csv",
+                        )
+            except Exception as audit_error:
+                st.warning(f"Audit log unavailable: {audit_error}")
+
+            if submitted_norms:
+                st.markdown("#### Unlock a Submitted Panel")
+                submitted_labels = sorted(
+                    {norm_panel(p) for p in submitted_df["Panel_No"].tolist() if str(p).strip()}
+                )
+                u_p1, u_p2 = st.columns([3, 1])
+                with u_p1:
+                    panel_to_unlock = st.selectbox(
+                        "Select Submitted Panel to Re-open", submitted_labels
+                    )
+                with u_p2:
+                    st.write("")
+                    st.write("")
+                    if st.button("🔓 Unlock Panel"):
+                        sub_ws = get_or_create_worksheet(
+                            ss, "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
+                        )
+                        values = sub_ws.get_all_values()
+                        if values:
+                            pidx = values[0].index("Panel_No")
+                            delete_rows = [
+                                i + 1
+                                for i, row in enumerate(values[1:], start=1)
+                                if len(row) > pidx and norm_panel(row[pidx]) == norm_panel(panel_to_unlock)
+                            ]
+                            for row_num in reversed(delete_rows):
+                                sub_ws.delete_rows(row_num)
+                        append_audit(
+                            ss,
+                            "PANEL_UNLOCKED",
+                            admin_actor,
+                            norm_panel(panel_to_unlock),
+                            "",
+                            "Admin reopened panel",
+                        )
+                        st.cache_data.clear()
+                        st.success(f"Panel {panel_to_unlock} unlocked.")
+                        st.rerun()
+
+            if not submitted_guide_admin_df.empty:
+                st.markdown("#### Unlock a Submitted Guide")
+                submitted_guide_erps = sorted(
+                    {norm_erp(g) for g in submitted_guide_admin_df["Guide_ERP"].tolist() if str(g).strip()}
+                )
+                ug_1, ug_2 = st.columns([3, 1])
+                with ug_1:
+                    guide_to_unlock = st.selectbox(
+                        "Select Submitted Guide ERP to Re-open", submitted_guide_erps
+                    )
+                with ug_2:
+                    st.write("")
+                    st.write("")
+                    if st.button("🔓 Unlock Guide"):
+                        gsub_ws = get_or_create_worksheet(
+                            ss,
+                            SHEET_SUBMITTED_GUIDE_MARKS,
+                            ["Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status"],
+                        )
+                        values = gsub_ws.get_all_values()
+                        if values:
+                            gidx = values[0].index("Guide_ERP")
+                            delete_rows = [
+                                i + 1
+                                for i, row in enumerate(values[1:], start=1)
+                                if len(row) > gidx and norm_erp(row[gidx]) == norm_erp(guide_to_unlock)
+                            ]
+                            for row_num in reversed(delete_rows):
+                                gsub_ws.delete_rows(row_num)
+                        append_audit(
+                            ss,
+                            "GUIDE_UNLOCKED",
+                            admin_actor,
+                            "",
+                            "",
+                            f"Admin reopened Guide ERP {norm_erp(guide_to_unlock)}",
+                        )
+                        st.cache_data.clear()
+                        st.success(f"Guide ERP {guide_to_unlock} unlocked.")
+                        st.rerun()
+
+        except Exception as e:
+            st.error(f"Google Sheets connection error: {e}")
