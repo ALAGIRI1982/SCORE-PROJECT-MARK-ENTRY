@@ -7,7 +7,7 @@ GOOGLE_SHEET_ID = "your_google_sheet_id"
 ADMIN_USER = "your_admin_username"
 ADMIN_PASS = "use-a-long-unique-password"
 
-# SMTP Settings for Faculty Email OTP & Guide Remarks
+# SMTP Settings for Faculty Email OTP & Admin Guide Remarks Dispatch
 SMTP_SERVER = "smtp.gmail.com"
 SMTP_PORT = 587
 SMTP_EMAIL = "your-sender-email@gmail.com"
@@ -1192,23 +1192,13 @@ with tab_panel:
 
                     marks_inhouse_df = read_live_sheet(SHEET_MARKS_INHOUSE, tuple(inhouse_headers))
                     marks_offcampus_df = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers))
-                    guides_df = read_live_sheet("Guides", ("Guide_ERP", "Guide_Name", "Guide_Email"))
-
-                    erp_lookup: dict[str, tuple[str, str]] = {}
-                    if not guides_df.empty:
-                        for _, gr in guides_df.iterrows():
-                            erp_k = norm_erp(gr.get("Guide_ERP", ""))
-                            g_em = str(gr.get("Guide_Email", "")).replace("'", "").strip().lower()
-                            g_nm = str(gr.get("Guide_Name", "")).strip()
-                            if erp_k and "@" in g_em:
-                                erp_lookup[erp_k] = (g_em, g_nm)
 
                     st.markdown(
                         '<div class="section-card-teal"><h3>📝 Student Evaluation Entry (Separate Storage per Project Type)</h3></div>',
                         unsafe_allow_html=True,
                     )
                     st.caption(
-                        "In-House marks save to 'Marks_InHouse' and Off-Campus Internship marks save to 'Marks_OffCampus'. Panel Remarks are mandatory."
+                        "In-House marks save to 'Marks_InHouse' and Off-Campus Internship marks save to 'Marks_OffCampus'. Panel Remarks are mandatory. Remarks will be emailed to project guides by the Admin once all panels submit."
                     )
 
                     saved_count = 0
@@ -1218,10 +1208,6 @@ with tab_panel:
                         stu_name = str(stu["Student_Name"]).strip()
                         proj_title = str(stu["Project_Title"]).strip()
                         stu_proj_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
-                        stu_guide_raw = str(stu.get("Guide_Name", "")).strip()
-                        stu_erp = norm_erp(stu.get("Guide_ERP", "")) or extract_erp_from_guide_text(stu_guide_raw)
-                        matched_guide_email, sheet_guide_name = erp_lookup.get(stu_erp, ("", ""))
-                        display_guide_name = sheet_guide_name or stu_guide_raw
 
                         target_sheet_name = get_marks_sheet_name(stu_proj_type)
                         target_headers = (
@@ -1268,19 +1254,6 @@ with tab_panel:
                                 f'<div class="{pill_cls}">📂 Rubric Loaded: {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name})</div>',
                                 unsafe_allow_html=True,
                             )
-
-                            if matched_guide_email:
-                                send_guide_mail_chk = st.checkbox(
-                                    f"📧 Send Panel Remarks to Guide: {display_guide_name or 'Guide'} ({matched_guide_email})",
-                                    value=False,
-                                    key=f"mail_guide_{reg_no}",
-                                    disabled=is_locked,
-                                )
-                            else:
-                                send_guide_mail_chk = False
-                                st.caption(
-                                    f"👤 Guide: {display_guide_name or 'N/A'} (ERP: {stu_erp or 'N/A'}) — ⚠️ No Guide Email found in 'Guides' sheet"
-                                )
 
                             is_absent = st.checkbox(
                                 "Mark Student Absent (AB)",
@@ -1384,46 +1357,10 @@ with tab_panel:
                                                 reg_no,
                                                 f"Sheet={target_sheet_name}; Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
                                             )
-
-                                            if send_guide_mail_chk and matched_guide_email:
-                                                try:
-                                                    single_student_payload = [
-                                                        {
-                                                            "Panel_No": official_panel_no,
-                                                            "Reg_No": reg_no,
-                                                            "Student_Name": stu_name,
-                                                            "Project_Type": stu_proj_type,
-                                                            "Project_Title": proj_title,
-                                                            "Status": new_record["Status"],
-                                                            "Remarks": remarks.strip(),
-                                                        }
-                                                    ]
-                                                    send_guide_remarks_email(
-                                                        matched_guide_email,
-                                                        display_guide_name,
-                                                        stu_erp,
-                                                        single_student_payload,
-                                                    )
-                                                    append_audit(
-                                                        ss,
-                                                        "GUIDE_REMARK_EMAILED_BY_PANEL",
-                                                        active_user,
-                                                        official_panel_no,
-                                                        reg_no,
-                                                        f"ERP={stu_erp}; To={matched_guide_email}",
-                                                    )
-                                                    st.success(
-                                                        f"Saved marks to {target_sheet_name} for {reg_no} and emailed remarks to {matched_guide_email}!"
-                                                    )
-                                                except Exception as mail_err:
-                                                    st.warning(
-                                                        f"Marks saved to {target_sheet_name} for {reg_no}, but failed to send email to {matched_guide_email}: {mail_err}"
-                                                    )
-                                            else:
-                                                st.success(
-                                                    f"Saved {stu_proj_type} marks for {reg_no} ({stu_name}) in {target_sheet_name}."
-                                                )
-                                            time.sleep(0.8)
+                                            st.success(
+                                                f"Saved {stu_proj_type} marks & remarks for {reg_no} ({stu_name}) in {target_sheet_name}."
+                                            )
+                                            time.sleep(0.5)
                                             st.rerun()
 
                     total_stu_count = len(panel_students)
@@ -1478,7 +1415,7 @@ with tab_panel:
             st.error(f"Connection error: {e}")
 
 # ---------------------------------------------------------
-# 6. TAB 2: ADMIN SETUP & MASTER EXPORT
+# 6. TAB 2: ADMIN SETUP, ONE-CLICK GUIDE EMAILS & MASTER EXPORT
 # ---------------------------------------------------------
 with tab_admin:
     st.markdown(
@@ -1707,8 +1644,17 @@ with tab_admin:
             marks_offcampus_admin = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers_admin))
             guides_df = read_live_sheet("Guides", ("Guide_ERP", "Guide_Name", "Guide_Email"))
 
-            # Combine summary columns across both dedicated sheets for KPIs, search, and guide emails
-            common_summary_cols = ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks", "Updated_By", "Updated_At"]
+            common_summary_cols = [
+                "Panel_No",
+                "Reg_No",
+                "Student_Name",
+                "Project_Type",
+                "Status",
+                "Total_Marks",
+                "Remarks",
+                "Updated_By",
+                "Updated_At",
+            ]
             ih_sub = marks_inhouse_admin[[c for c in common_summary_cols if c in marks_inhouse_admin.columns]].copy()
             oc_sub = marks_offcampus_admin[[c for c in common_summary_cols if c in marks_offcampus_admin.columns]].copy()
             combined_marks_summary = pd.concat([ih_sub, oc_sub], ignore_index=True)
@@ -1792,15 +1738,32 @@ with tab_admin:
                     st.rerun()
 
             # ---------------------------------------------------------
-            # ADMIN GUIDE REMARKS EMAIL DISPATCH (MATCHED BY GUIDE ERP)
+            # ADMIN ONE-CLICK GUIDE REMARKS EMAIL DISPATCH
             # ---------------------------------------------------------
             st.markdown(
-                '<div class="section-card"><h3>📧 Send Panel Remarks to Guides (Matched via ERP ID)</h3></div>',
+                '<div class="section-card"><h3>📧 One-Click Send Panel Remarks to Guides (Admin Control)</h3></div>',
                 unsafe_allow_html=True,
             )
             st.caption(
-                "Combines evaluated remarks from both 'Marks_InHouse' and 'Marks_OffCampus', matches Guide ERP ID against the 'Guides' tab, and sends one consolidated email per guide."
+                "Once all panels finalize their marks and remarks, click once below to match each student's Guide ERP ID against the 'Guides' tab (Guide_ERP, Guide_Name, Guide_Email) and send one consolidated remarks email per guide."
             )
+
+            all_panels_submitted = len(panels_df) > 0 and pending_count == 0
+            if all_panels_submitted:
+                st.success(
+                    f"✅ All {len(panels_df)} panels have submitted their marks & remarks! Ready for one-click guide email dispatch."
+                )
+                allow_dispatch = True
+            else:
+                st.warning(
+                    f"⏳ {pending_count} of {len(panels_df)} panel(s) are still pending final submission. "
+                    "The one-click button unlocks automatically once all panels submit."
+                )
+                allow_dispatch = st.checkbox(
+                    "Admin Override: Allow sending remarks for currently submitted panels before all panels finish",
+                    value=False,
+                    key="admin_override_guide_mail",
+                )
 
             if students_master.empty or combined_marks_summary.empty:
                 st.info("Upload student schedule and wait for panel evaluations before emailing guides.")
@@ -1835,50 +1798,14 @@ with tab_admin:
                     on="Reg_Clean",
                     how="inner",
                 )
-                merged_remarks = merged_remarks[
-                    merged_remarks["Status"].astype(str).str.upper().isin(["PRESENT", "AB"])
+                # Include only finalized panels and evaluated students
+                filtered_df = merged_remarks[
+                    (merged_remarks["Panel_Norm"].isin(submitted_norms))
+                    & (merged_remarks["Status"].astype(str).str.upper().isin(["PRESENT", "AB"]))
                 ].copy()
 
-                g_col1, g_col2, g_col3 = st.columns([2, 1, 1])
-                with g_col1:
-                    available_panels = sorted(
-                        {norm_panel(p) for p in merged_remarks["Panel_Norm"].tolist() if str(p).strip()}
-                    )
-                    scope_options = ["All Submitted Panels", "All Evaluated Panels"] + [
-                        f"Panel {p}" for p in available_panels
-                    ]
-                    selected_scope = st.selectbox(
-                        "Select Panels to Email Guides",
-                        options=scope_options,
-                        key="guide_email_scope",
-                    )
-                with g_col2:
-                    only_non_empty_remarks = st.checkbox(
-                        "Only students with remarks",
-                        value=True,
-                        key="only_non_empty_remarks",
-                    )
-                with g_col3:
-                    st.write("")
-                    st.write("")
-                    send_guides_btn = st.button(
-                        "📨 Send Remarks Emails",
-                        type="primary",
-                        use_container_width=True,
-                    )
-
-                filtered_df = merged_remarks.copy()
-                if selected_scope == "All Submitted Panels":
-                    filtered_df = filtered_df[filtered_df["Panel_Norm"].isin(submitted_norms)]
-                elif selected_scope.startswith("Panel "):
-                    target_p = norm_panel(selected_scope.replace("Panel ", ""))
-                    filtered_df = filtered_df[filtered_df["Panel_Norm"] == target_p]
-
-                if only_non_empty_remarks:
-                    filtered_df = filtered_df[filtered_df["Remarks"].astype(str).str.strip() != ""]
-
                 if filtered_df.empty:
-                    st.warning("No evaluated student records match the selected filter.")
+                    st.info("No finalized panel evaluations available yet for guide email dispatch.")
                 else:
                     filtered_df["Matched_Email"] = filtered_df["ERP_Norm"].apply(
                         lambda e: erp_lookup_admin.get(e, ("", ""))[0]
@@ -1891,7 +1818,7 @@ with tab_admin:
                     unmatched_df = filtered_df[filtered_df["Matched_Email"] == ""].copy()
 
                     with st.expander(
-                        f"👀 Preview Guide Email Dispatch ({matched_df['Matched_Email'].nunique()} Guides Matched • {len(unmatched_df)} Unmatched Students)",
+                        f"👀 Preview Consolidated Guide Dispatch ({matched_df['Matched_Email'].nunique()} Guides Matched • {len(unmatched_df)} Unmatched Students)",
                         expanded=False,
                     ):
                         if not matched_df.empty:
@@ -1905,7 +1832,7 @@ with tab_admin:
                             )
                         if not unmatched_df.empty:
                             st.warning(
-                                "The following students could not be matched to a valid email in the 'Guides' tab. Add their Guide_ERP & Guide_Email to Google Sheets and click 'Refresh Status':"
+                                "The following students could not be matched to an email in the 'Guides' tab. Add their Guide_ERP & Guide_Email to Google Sheets and click 'Refresh Status':"
                             )
                             st.dataframe(
                                 unmatched_df[
@@ -1915,42 +1842,44 @@ with tab_admin:
                                 hide_index=True,
                             )
 
-                    if send_guides_btn:
-                        if matched_df.empty:
-                            st.error("No guides have a matched email in the 'Guides' Google Sheet tab.")
-                        else:
-                            grouped = list(matched_df.groupby(["Matched_Email", "ERP_Norm"], sort=False))
-                            prog_bar = st.progress(0, text="Sending remarks emails to guides...")
-                            sent_ok = 0
-                            failed_list = []
+                    if st.button(
+                        f"📨 One-Click: Send All Panel Remarks to {matched_df['Matched_Email'].nunique()} Guide(s)",
+                        type="primary",
+                        disabled=(not allow_dispatch or matched_df.empty),
+                        use_container_width=True,
+                    ):
+                        grouped = list(matched_df.groupby(["Matched_Email", "ERP_Norm"], sort=False))
+                        prog_bar = st.progress(0, text="Sending consolidated remarks emails to guides...")
+                        sent_ok = 0
+                        failed_list = []
 
-                            for i, ((g_email, g_erp), grp) in enumerate(grouped):
-                                g_display_name = (
-                                    str(grp.iloc[0]["Sheet_Guide_Name"]).strip()
-                                    or str(grp.iloc[0]["Guide_Name"]).strip()
+                        for i, ((g_email, g_erp), grp) in enumerate(grouped):
+                            g_display_name = (
+                                str(grp.iloc[0]["Sheet_Guide_Name"]).strip()
+                                or str(grp.iloc[0]["Guide_Name"]).strip()
+                            )
+                            rows_payload = grp.to_dict("records")
+                            try:
+                                send_guide_remarks_email(g_email, g_display_name, g_erp, rows_payload)
+                                sent_ok += 1
+                                reg_list = ",".join(grp["Reg_No"].astype(str).tolist())
+                                append_audit(
+                                    ss,
+                                    "GUIDE_REMARKS_EMAILED_ALL",
+                                    admin_actor,
+                                    ",".join(sorted(set(grp["Panel_Norm"].tolist()))),
+                                    reg_list,
+                                    f"ERP={g_erp}; To={g_email}; Count={len(rows_payload)}",
                                 )
-                                rows_payload = grp.to_dict("records")
-                                try:
-                                    send_guide_remarks_email(g_email, g_display_name, g_erp, rows_payload)
-                                    sent_ok += 1
-                                    reg_list = ",".join(grp["Reg_No"].astype(str).tolist())
-                                    append_audit(
-                                        ss,
-                                        "GUIDE_REMARKS_EMAILED",
-                                        admin_actor,
-                                        ",".join(sorted(set(grp["Panel_Norm"].tolist()))),
-                                        reg_list,
-                                        f"ERP={g_erp}; To={g_email}; Count={len(rows_payload)}",
-                                    )
-                                except Exception as mail_err:
-                                    failed_list.append(f"{g_email} (ERP {g_erp}): {mail_err}")
-                                prog_bar.progress((i + 1) / len(grouped), text=f"Processed {i + 1}/{len(grouped)} guides...")
+                            except Exception as mail_err:
+                                failed_list.append(f"{g_email} (ERP {g_erp}): {mail_err}")
+                            prog_bar.progress((i + 1) / len(grouped), text=f"Processed {i + 1}/{len(grouped)} guides...")
 
-                            prog_bar.empty()
-                            if sent_ok:
-                                st.success(f"✅ Successfully sent panel remarks emails to **{sent_ok}** guide(s)!")
-                            if failed_list:
-                                st.error("Failed to send to:\n- " + "\n- ".join(failed_list))
+                        prog_bar.empty()
+                        if sent_ok:
+                            st.success(f"✅ Successfully sent consolidated panel remarks emails to **{sent_ok}** guide(s)!")
+                        if failed_list:
+                            st.error("Failed to send to:\n- " + "\n- ".join(failed_list))
 
             if not panels_df.empty:
                 st.markdown("#### Panel Submission Overview")
