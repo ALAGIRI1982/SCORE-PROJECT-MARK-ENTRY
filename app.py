@@ -16,6 +16,7 @@ SMTP_PASSWORD = "your-16-char-app-password"
 Share the Google Sheet with the service-account email as Editor.
 Google Sheet tab 'Guides' columns: Guide_ERP | Guide_Name | Guide_Email
 Criteria Excel tabs: 'In-House', 'Off-Campus Internship', and 'Guide' (or 'guide')
+Google Sheet rubric tabs: 'Criteria' (Panel) and 'Guide_Criteria' (Guide)
 """
 import io
 import re
@@ -406,6 +407,9 @@ TYPE_INHOUSE = "In-House"
 TYPE_OFFCAMPUS = "Off-Campus Internship"
 TYPE_ALL = "All"
 
+SHEET_PANEL_CRITERIA = "Criteria"
+SHEET_GUIDE_CRITERIA = "Guide_Criteria"
+
 SHEET_MARKS_INHOUSE = "Marks_InHouse"
 SHEET_MARKS_OFFCAMPUS = "Marks_OffCampus"
 
@@ -670,7 +674,8 @@ def make_backup_workbook(spreadsheet):
     names = [
         "Panels",
         "Students",
-        "Criteria",
+        SHEET_PANEL_CRITERIA,
+        SHEET_GUIDE_CRITERIA,
         "Guides",
         SHEET_PORTAL_SETTINGS,
         SHEET_MARKS_INHOUSE,
@@ -915,7 +920,7 @@ def parse_schedule_pdf(pdf_bytes):
     return panels_df, students_df
 
 
-def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: str, evaluator: str = "Panel") -> list[dict]:
+def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: str) -> list[dict]:
     """Parse one criteria sheet DataFrame into normalized criterion records."""
     raw = raw.dropna(how="all").reset_index(drop=True)
     if raw.empty:
@@ -936,7 +941,6 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
             mval = 10.0
         rows.append(
             {
-                "Evaluator": evaluator,
                 "Project_Type": project_type,
                 "Criterion_ID": f"{id_prefix}{seq}",
                 "Criterion_Name": cname,
@@ -947,13 +951,12 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
     return rows
 
 
-def parse_criteria_file(uploaded_file) -> pd.DataFrame:
+def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Parse an Excel workbook with sheets:
-      - Required Panel sheets: 'In-House' and 'Off-Campus Internship'
-      - Guide sheet: 'Guide' (or 'guide') for a shared guide rubric across all students,
-        OR separate 'Guide In-House' and 'Guide Off-Campus Internship' sheets.
-        If no Guide sheet is found, falls back to Panel rubrics.
+    Parse an Excel workbook into two separate DataFrames for two separate Google Sheet tabs:
+      1. panel_criteria_df -> saved to 'Criteria' tab (from 'In-House' and 'Off-Campus Internship' sheets)
+      2. guide_criteria_df -> saved to 'Guide_Criteria' tab (from 'Guide' / 'guide' sheet,
+         or separate 'Guide In-House' / 'Guide Off-Campus Internship' sheets; falls back to Panel rubrics if omitted).
     """
     name = uploaded_file.name.lower()
     if name.endswith(".csv"):
@@ -991,29 +994,31 @@ def parse_criteria_file(uploaded_file) -> pd.DataFrame:
             f"Missing: {', '.join(missing_sheets)}. Found sheets: {', '.join(xls.sheet_names)}."
         )
 
-    all_rows = []
+    panel_rows = []
     inhouse_df = pd.read_excel(xls, sheet_name=panel_sheets[TYPE_INHOUSE])
     offcampus_df = pd.read_excel(xls, sheet_name=panel_sheets[TYPE_OFFCAMPUS])
 
-    all_rows.extend(_parse_single_criteria_df(inhouse_df, TYPE_INHOUSE, "IH_C", evaluator="Panel"))
-    all_rows.extend(_parse_single_criteria_df(offcampus_df, TYPE_OFFCAMPUS, "OC_C", evaluator="Panel"))
+    panel_rows.extend(_parse_single_criteria_df(inhouse_df, TYPE_INHOUSE, "IH_C"))
+    panel_rows.extend(_parse_single_criteria_df(offcampus_df, TYPE_OFFCAMPUS, "OC_C"))
 
+    guide_rows = []
     if single_guide_sheet is not None:
         g_all_df = pd.read_excel(xls, sheet_name=single_guide_sheet)
-        g_rows = _parse_single_criteria_df(g_all_df, TYPE_ALL, "G_C", evaluator="Guide")
+        g_rows = _parse_single_criteria_df(g_all_df, TYPE_ALL, "G_C")
         if not g_rows:
             raise ValueError(f"The '{single_guide_sheet}' tab in the Criteria Excel has no valid criterion rows.")
-        all_rows.extend(g_rows)
+        guide_rows.extend(g_rows)
     else:
         g_ih_sheet = guide_sheets.get(TYPE_INHOUSE, panel_sheets[TYPE_INHOUSE])
         g_oc_sheet = guide_sheets.get(TYPE_OFFCAMPUS, panel_sheets[TYPE_OFFCAMPUS])
         g_inhouse_df = pd.read_excel(xls, sheet_name=g_ih_sheet)
         g_offcampus_df = pd.read_excel(xls, sheet_name=g_oc_sheet)
 
-        all_rows.extend(_parse_single_criteria_df(g_inhouse_df, TYPE_INHOUSE, "GIH_C", evaluator="Guide"))
-        all_rows.extend(_parse_single_criteria_df(g_offcampus_df, TYPE_OFFCAMPUS, "GOC_C", evaluator="Guide"))
+        guide_rows.extend(_parse_single_criteria_df(g_inhouse_df, TYPE_INHOUSE, "GIH_C"))
+        guide_rows.extend(_parse_single_criteria_df(g_offcampus_df, TYPE_OFFCAMPUS, "GOC_C"))
 
-    return pd.DataFrame(all_rows, columns=["Evaluator", "Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"])
+    cols = ["Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"]
+    return pd.DataFrame(panel_rows, columns=cols), pd.DataFrame(guide_rows, columns=cols)
 
 
 def build_criterion_col_label(row) -> str:
@@ -1023,21 +1028,12 @@ def build_criterion_col_label(row) -> str:
     return f"{cname} (Max {max_m})"
 
 
-def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str, evaluator: str = "Panel") -> pd.DataFrame:
-    """Filter criteria rows for a specific Project Type and Evaluator ('Panel' or 'Guide')."""
+def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.DataFrame:
+    """Filter criteria rows for a specific Project Type (with 'All' fallback for Guide_Criteria)."""
     if criteria_df.empty:
         return criteria_df
     target_type = normalize_project_type(project_type)
     df = criteria_df.copy()
-
-    if "Evaluator" in df.columns and not (df["Evaluator"].astype(str).str.strip() == "").all():
-        eval_sub = df[df["Evaluator"].astype(str).str.strip().str.lower() == evaluator.lower()]
-        if not eval_sub.empty:
-            df = eval_sub
-        else:
-            panel_sub = df[df["Evaluator"].astype(str).str.strip().str.lower() == "panel"]
-            if not panel_sub.empty:
-                df = panel_sub
 
     if "Project_Type" not in df.columns or (df["Project_Type"].astype(str).str.strip() == "").all():
         return df.copy()
@@ -1053,13 +1049,13 @@ def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str, evaluato
     return df.copy()
 
 
-def build_marks_headers_for_type(criteria_df: pd.DataFrame, project_type: str, evaluator: str = "Panel") -> list[str]:
+def build_marks_headers_for_type(criteria_df: pd.DataFrame, project_type: str, is_guide: bool = False) -> list[str]:
     """Build exact column headers for Panel or Guide marks sheets."""
     type_crit_cols = [
         build_criterion_col_label(r)
-        for _, r in get_criteria_for_type(criteria_df, project_type, evaluator=evaluator).iterrows()
+        for _, r in get_criteria_for_type(criteria_df, project_type).iterrows()
     ]
-    if evaluator.lower() == "guide":
+    if is_guide:
         return [
             "Guide_ERP",
             "Guide_Name",
@@ -1360,7 +1356,7 @@ with tab_panel:
                 ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_ERP", "Guide_Name"),
             )
             criteria_df = read_static_sheet(
-                "Criteria", ("Evaluator", "Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
+                SHEET_PANEL_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
             )
             submitted_df = read_live_sheet(
                 "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
@@ -1399,10 +1395,10 @@ with tab_panel:
                 if panel_students.empty:
                     st.info("No students assigned to this panel yet.")
                 elif criteria_df.empty:
-                    st.warning("Evaluation criteria have not been uploaded by Admin yet.")
+                    st.warning("Panel evaluation criteria have not been uploaded by Admin yet.")
                 else:
-                    inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE, evaluator="Panel")
-                    offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS, evaluator="Panel")
+                    inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE, is_guide=False)
+                    offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS, is_guide=False)
 
                     marks_inhouse_df = read_live_sheet(SHEET_MARKS_INHOUSE, tuple(inhouse_headers))
                     marks_offcampus_df = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers))
@@ -1435,7 +1431,7 @@ with tab_panel:
                             else marks_inhouse_df
                         )
 
-                        stu_criteria_df = get_criteria_for_type(criteria_df, stu_proj_type, evaluator="Panel")
+                        stu_criteria_df = get_criteria_for_type(criteria_df, stu_proj_type)
                         crit_records = stu_criteria_df.to_dict("records")
                         num_cols = min(4, max(1, len(crit_records)))
                         max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
@@ -1465,7 +1461,7 @@ with tab_panel:
                                 else "ptype-pill-inhouse"
                             )
                             st.markdown(
-                                f'<div class="{pill_cls}">📂 Rubric Loaded: {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name})</div>',
+                                f'<div class="{pill_cls}">📂 Panel Rubric ({SHEET_PANEL_CRITERIA}): {stu_proj_type} ({len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name})</div>',
                                 unsafe_allow_html=True,
                             )
 
@@ -1816,8 +1812,8 @@ with tab_guide:
                     "Students",
                     ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_ERP", "Guide_Name"),
                 )
-                criteria_df = read_static_sheet(
-                    "Criteria", ("Evaluator", "Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
+                guide_criteria_df = read_static_sheet(
+                    SHEET_GUIDE_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
                 )
                 submitted_guide_df = read_live_sheet(
                     SHEET_SUBMITTED_GUIDE_MARKS, ("Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status")
@@ -1847,11 +1843,11 @@ with tab_guide:
 
                     if guide_students.empty:
                         st.info(f"No students are currently mapped to Guide ERP ID **{active_guide_erp}**.")
-                    elif criteria_df.empty:
-                        st.warning("Evaluation criteria have not been uploaded by Admin yet.")
+                    elif guide_criteria_df.empty:
+                        st.warning(f"Guide evaluation criteria ('{SHEET_GUIDE_CRITERIA}' tab) have not been uploaded by Admin yet.")
                     else:
-                        g_inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE, evaluator="Guide")
-                        g_offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS, evaluator="Guide")
+                        g_inhouse_headers = build_marks_headers_for_type(guide_criteria_df, TYPE_INHOUSE, is_guide=True)
+                        g_offcampus_headers = build_marks_headers_for_type(guide_criteria_df, TYPE_OFFCAMPUS, is_guide=True)
 
                         g_marks_inhouse_df = read_live_sheet(SHEET_GUIDE_MARKS_INHOUSE, tuple(g_inhouse_headers))
                         g_marks_offcampus_df = read_live_sheet(SHEET_GUIDE_MARKS_OFFCAMPUS, tuple(g_offcampus_headers))
@@ -1861,7 +1857,7 @@ with tab_guide:
                             unsafe_allow_html=True,
                         )
                         st.caption(
-                            "Guide marks use the 'Guide' rubric from the Criteria file and save to 'Guide_Marks_InHouse' / 'Guide_Marks_OffCampus'. Press Tab to move across fields smoothly. Cells turn red if marks exceed Max."
+                            f"Guide rubrics are loaded from the '{SHEET_GUIDE_CRITERIA}' tab and saved to 'Guide_Marks_InHouse' / 'Guide_Marks_OffCampus'. Press Tab to move across fields smoothly. Cells turn red if marks exceed Max."
                         )
 
                         g_saved_count = 0
@@ -1885,7 +1881,7 @@ with tab_guide:
                                 else g_marks_inhouse_df
                             )
 
-                            stu_criteria_df = get_criteria_for_type(criteria_df, stu_proj_type, evaluator="Guide")
+                            stu_criteria_df = get_criteria_for_type(guide_criteria_df, stu_proj_type)
                             crit_records = stu_criteria_df.to_dict("records")
                             num_cols = min(4, max(1, len(crit_records)))
                             max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
@@ -1914,7 +1910,7 @@ with tab_guide:
                                     else "ptype-pill-inhouse"
                                 )
                                 st.markdown(
-                                    f'<div class="{pill_cls}">📂 Guide Rubric ({stu_proj_type}): {len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name}</div>',
+                                    f'<div class="{pill_cls}">📂 Guide Rubric ({SHEET_GUIDE_CRITERIA} • {stu_proj_type}): {len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {target_sheet_name}</div>',
                                     unsafe_allow_html=True,
                                 )
 
@@ -2236,7 +2232,8 @@ with tab_admin:
                         for tname in [
                             "Panels",
                             "Students",
-                            "Criteria",
+                            SHEET_PANEL_CRITERIA,
+                            SHEET_GUIDE_CRITERIA,
                             SHEET_PORTAL_SETTINGS,
                             SHEET_MARKS_INHOUSE,
                             SHEET_MARKS_OFFCAMPUS,
@@ -2269,13 +2266,10 @@ with tab_admin:
                     try:
                         with st.spinner("Parsing files and initializing Google Sheets..."):
                             panels_df, students_df = parse_schedule_pdf(pdf_file.read())
-                            criteria_df = parse_criteria_file(crit_file)
+                            panel_criteria_df, guide_criteria_df = parse_criteria_file(crit_file)
 
-                            inhouse_crit = get_criteria_for_type(criteria_df, TYPE_INHOUSE, evaluator="Panel")
-                            offcampus_crit = get_criteria_for_type(criteria_df, TYPE_OFFCAMPUS, evaluator="Panel")
-                            guide_crit = criteria_df[
-                                criteria_df["Evaluator"].astype(str).str.strip().str.lower() == "guide"
-                            ].copy()
+                            inhouse_crit = get_criteria_for_type(panel_criteria_df, TYPE_INHOUSE)
+                            offcampus_crit = get_criteria_for_type(panel_criteria_df, TYPE_OFFCAMPUS)
 
                             if panels_df.empty or students_df.empty or inhouse_crit.empty or offcampus_crit.empty:
                                 st.error(
@@ -2290,20 +2284,21 @@ with tab_admin:
                                 if sub_crit["Criterion_Name"].astype(str).str.strip().duplicated().any():
                                     st.error(f"Upload cancelled: criterion names inside '{ptype_label}' sheet must be unique.")
                                     st.stop()
-                            for g_ptype, g_sub in guide_crit.groupby("Project_Type"):
+                            for g_ptype, g_sub in guide_criteria_df.groupby("Project_Type"):
                                 if g_sub["Criterion_Name"].astype(str).str.strip().duplicated().any():
                                     st.error(f"Upload cancelled: criterion names inside Guide ({g_ptype}) sheet must be unique.")
                                     st.stop()
 
                             overwrite_sheet_df(ss, "Panels", panels_df)
                             overwrite_sheet_df(ss, "Students", students_df)
-                            overwrite_sheet_df(ss, "Criteria", criteria_df)
+                            overwrite_sheet_df(ss, SHEET_PANEL_CRITERIA, panel_criteria_df)
+                            overwrite_sheet_df(ss, SHEET_GUIDE_CRITERIA, guide_criteria_df)
                             get_or_create_worksheet(ss, "Guides", ["Guide_ERP", "Guide_Name", "Guide_Email"])
 
-                            inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE, evaluator="Panel")
-                            offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS, evaluator="Panel")
-                            g_inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE, evaluator="Guide")
-                            g_offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS, evaluator="Guide")
+                            inhouse_headers = build_marks_headers_for_type(panel_criteria_df, TYPE_INHOUSE, is_guide=False)
+                            offcampus_headers = build_marks_headers_for_type(panel_criteria_df, TYPE_OFFCAMPUS, is_guide=False)
+                            g_inhouse_headers = build_marks_headers_for_type(guide_criteria_df, TYPE_INHOUSE, is_guide=True)
+                            g_offcampus_headers = build_marks_headers_for_type(guide_criteria_df, TYPE_OFFCAMPUS, is_guide=True)
                             submitted_headers = ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
                             g_submitted_headers = ["Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status"]
 
@@ -2331,13 +2326,14 @@ with tab_admin:
                                 "",
                                 f"Panels={len(panels_df)}, Students={len(students_df)}, "
                                 f"InHouseCriteria={len(inhouse_crit)}, OffCampusCriteria={len(offcampus_crit)}, "
-                                f"GuideCriteria={len(guide_crit)}, FreshMarkSheets={reset_marks_on_upload}",
+                                f"GuideCriteria={len(guide_criteria_df)} (Tab={SHEET_GUIDE_CRITERIA}), "
+                                f"FreshMarkSheets={reset_marks_on_upload}",
                             )
 
                         st.success(
                             f"Saved {len(panels_df)} Panels, {len(students_df)} Students, "
-                            f"{len(inhouse_crit)} In-House Criteria, {len(offcampus_crit)} Off-Campus Internship Criteria, "
-                            f"and {len(guide_crit)} Guide Criteria!"
+                            f"{len(inhouse_crit)} In-House & {len(offcampus_crit)} Off-Campus Panel Criteria ('{SHEET_PANEL_CRITERIA}'), "
+                            f"and {len(guide_criteria_df)} Guide Criteria ('{SHEET_GUIDE_CRITERIA}')!"
                         )
                     except Exception as parse_err:
                         st.error(f"Upload failed: {parse_err}")
@@ -2351,7 +2347,10 @@ with tab_admin:
                 "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
             )
             criteria_master = read_static_sheet(
-                "Criteria", ("Evaluator", "Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
+                SHEET_PANEL_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
+            )
+            guide_criteria_master = read_static_sheet(
+                SHEET_GUIDE_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
             )
             submitted_df = read_live_sheet(
                 "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
@@ -2361,23 +2360,23 @@ with tab_admin:
             )
 
             inhouse_headers_admin = (
-                build_marks_headers_for_type(criteria_master, TYPE_INHOUSE, evaluator="Panel")
+                build_marks_headers_for_type(criteria_master, TYPE_INHOUSE, is_guide=False)
                 if not criteria_master.empty
                 else ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
             )
             offcampus_headers_admin = (
-                build_marks_headers_for_type(criteria_master, TYPE_OFFCAMPUS, evaluator="Panel")
+                build_marks_headers_for_type(criteria_master, TYPE_OFFCAMPUS, is_guide=False)
                 if not criteria_master.empty
                 else ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
             )
             g_inhouse_headers_admin = (
-                build_marks_headers_for_type(criteria_master, TYPE_INHOUSE, evaluator="Guide")
-                if not criteria_master.empty
+                build_marks_headers_for_type(guide_criteria_master, TYPE_INHOUSE, is_guide=True)
+                if not guide_criteria_master.empty
                 else ["Guide_ERP", "Guide_Name", "Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
             )
             g_offcampus_headers_admin = (
-                build_marks_headers_for_type(criteria_master, TYPE_OFFCAMPUS, evaluator="Guide")
-                if not criteria_master.empty
+                build_marks_headers_for_type(guide_criteria_master, TYPE_OFFCAMPUS, is_guide=True)
+                if not guide_criteria_master.empty
                 else ["Guide_ERP", "Guide_Name", "Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
             )
 
