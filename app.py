@@ -3588,4 +3588,3 @@ with tab_admin:
 
         except Exception as e:
             st.error(f"Google Sheets connection error: {e}")
-```[cite: 1]
