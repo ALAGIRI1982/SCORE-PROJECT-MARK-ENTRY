@@ -21,6 +21,7 @@ Share the Google Sheet with the service-account email as Editor.
 Google Sheet tab 'Guides' columns: Guide_ERP | Guide_Name | Guide_Email
 Criteria Excel tabs: 'In-House', 'Off-Campus Internship', and 'Guide' (or 'guide')
 Google Sheet rubric tabs: 'Criteria' (Panel) and 'Guide_Criteria' (Guide)
+Master Sheet tab 'All_Marks_Master' is created automatically with generic Label_N - <Review> columns.
 """
 import io
 import re
@@ -431,6 +432,13 @@ SHEET_SUBMITTED_GUIDE_MARKS = "Submitted_Guide_Marks"
 SHEET_PORTAL_SETTINGS = "Portal_Settings"
 SETTING_GUIDE_ENABLED = "GUIDE_ENTRY_ENABLED"
 
+# Auto-created unified Master Sheet with generic Label_N - <Review> columns
+MASTER_MARKS_SHEET = "All_Marks_Master"
+REVIEW_PHASES = ["Review_1", "Review_2", "Final"]
+ALL_REVIEW_LABELS = ["Review_1", "Review_2", "Final", "Guide"]
+REVIEW_TOTAL_COLS = [f"Total - {r}" for r in ALL_REVIEW_LABELS]
+SETTING_ACTIVE_REVIEW = "ACTIVE_REVIEW_PHASE"
+
 OTP_TTL_SECONDS = 300
 OTP_COOLDOWN_SECONDS = 30
 OTP_MAX_SENDS_WINDOW = 5
@@ -470,6 +478,15 @@ def get_opposite_marks_sheet_name(project_type: str, is_guide: bool = False) -> 
     if is_guide:
         return SHEET_GUIDE_MARKS_INHOUSE if is_oc else SHEET_GUIDE_MARKS_OFFCAMPUS
     return SHEET_MARKS_INHOUSE if is_oc else SHEET_MARKS_OFFCAMPUS
+
+
+def _build_default_master_headers(num_labels: int = 4) -> list[str]:
+    headers = ["Reg_No", "Student_Name", "Panel_No", "Project_Type"]
+    for rev in ALL_REVIEW_LABELS:
+        headers.extend([f"Label_{i} - {rev}" for i in range(1, num_labels + 1)])
+        headers.extend([f"Total - {rev}", f"Status - {rev}", f"Remarks - {rev}"])
+    headers.append("Grand_Total")
+    return headers
 
 
 @st.cache_resource
@@ -773,6 +790,135 @@ def set_guide_entry_enabled(spreadsheet, enabled: bool, actor: str):
     upsert_record(spreadsheet, SHEET_PORTAL_SETTINGS, headers, "Setting_Key", SETTING_GUIDE_ENABLED, record)
 
 
+@st.cache_data(ttl=15, show_spinner=False)
+def get_active_review() -> str:
+    """Reads the active review phase from Portal_Settings (defaults to Review_1)."""
+    try:
+        df = _fetch_sheet_raw(
+            SHEET_PORTAL_SETTINGS, ["Setting_Key", "Value", "Updated_By", "Updated_At"]
+        )
+        if not df.empty:
+            matched = df[df["Setting_Key"].astype(str).str.strip().str.upper() == SETTING_ACTIVE_REVIEW]
+            if not matched.empty:
+                val = str(matched.iloc[0]["Value"]).strip()
+                if val in REVIEW_PHASES:
+                    return val
+    except Exception:
+        pass
+    return "Review_1"
+
+
+def set_active_review(spreadsheet, review_phase: str, actor: str):
+    """Persists the Admin's Active Review Phase (Review_1 / Review_2 / Final) in Portal_Settings."""
+    headers = ["Setting_Key", "Value", "Updated_By", "Updated_At"]
+    record = {
+        "Setting_Key": SETTING_ACTIVE_REVIEW,
+        "Value": review_phase,
+        "Updated_By": actor,
+        "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    upsert_record(spreadsheet, SHEET_PORTAL_SETTINGS, headers, "Setting_Key", SETTING_ACTIVE_REVIEW, record)
+
+
+def write_to_auto_master_sheet(
+    spreadsheet,
+    review_label: str,        # "Review_1", "Review_2", "Final", or "Guide"
+    reg_no: str,
+    student_name: str,
+    panel_no: str,
+    project_type: str,
+    status: str,
+    validated_scores: dict,   # {"Presentation (Max 10.0)": 8.5, ...}
+    computed_total,
+    remarks: str,
+):
+    """
+    Automatically creates 'All_Marks_Master' if it doesn't exist yet,
+    maps criteria to 'Label_1 - <Review>', 'Label_2 - <Review>', etc.,
+    adds any missing Label_N columns dynamically, updates 'Total - <Review>',
+    and recalculates 'Grand_Total'.
+    """
+    lock = _get_server_runtime()["write_lock"]
+    target_key = str(reg_no).strip().lstrip("'").upper()
+
+    updates = {
+        f"Label_{i} - {review_label}": str(val)
+        for i, val in enumerate(validated_scores.values(), start=1)
+    }
+    updates[f"Total - {review_label}"] = str(computed_total)
+    updates[f"Status - {review_label}"] = str(status)
+    updates[f"Remarks - {review_label}"] = str(remarks)
+
+    default_headers = _build_default_master_headers(num_labels=max(4, len(validated_scores)))
+
+    with lock:
+        ws = get_or_create_worksheet(spreadsheet, MASTER_MARKS_SHEET, default_headers)
+
+        def _op():
+            values = ws.get_all_values()
+            if not values:
+                ws.append_row(default_headers, value_input_option="USER_ENTERED")
+                values = [default_headers]
+
+            old_headers = [clean_header_text(h) for h in values[0]]
+            headers = list(old_headers)
+
+            headers_changed = False
+            for col in [*updates.keys(), "Grand_Total"]:
+                clean_col = clean_header_text(col)
+                if clean_col not in headers:
+                    if clean_col != "Grand_Total" and "Grand_Total" in headers:
+                        headers.insert(headers.index("Grand_Total"), clean_col)
+                    else:
+                        headers.append(clean_col)
+                    headers_changed = True
+
+            if headers_changed:
+                ws.resize(cols=max(ws.col_count, len(headers) + 2))
+                ws.update(values=[headers], range_name="A1", value_input_option="USER_ENTERED")
+
+            reg_idx = headers.index("Reg_No")
+
+            match_row_num = None
+            row_dict = {}
+            for row_num, row in enumerate(values[1:], start=2):
+                if len(row) > reg_idx and str(row[reg_idx]).strip().lstrip("'").upper() == target_key:
+                    match_row_num = row_num
+                    padded = row + [""] * max(0, len(old_headers) - len(row))
+                    row_dict = dict(zip(old_headers, padded))
+                    break
+
+            row_dict["Reg_No"] = target_key
+            row_dict["Student_Name"] = student_name or row_dict.get("Student_Name", "")
+            row_dict["Panel_No"] = panel_no or row_dict.get("Panel_No", "")
+            row_dict["Project_Type"] = project_type or row_dict.get("Project_Type", "")
+
+            for col_name, val in updates.items():
+                row_dict[clean_header_text(col_name)] = val
+
+            grand = 0.0
+            has_numeric = False
+            for tcol in REVIEW_TOTAL_COLS:
+                raw_val = str(row_dict.get(tcol, "")).strip().upper()
+                if raw_val not in ("", "AB"):
+                    try:
+                        grand += float(raw_val)
+                        has_numeric = True
+                    except ValueError:
+                        pass
+            row_dict["Grand_Total"] = str(round(grand, 2)) if has_numeric else ""
+
+            new_row = [str(row_dict.get(h, "")) for h in headers]
+            if match_row_num is not None:
+                ws.update(values=[new_row], range_name=f"A{match_row_num}", value_input_option="USER_ENTERED")
+            else:
+                ws.append_row(new_row, value_input_option="USER_ENTERED")
+
+        run_with_retry(_op)
+
+    st.cache_data.clear()
+
+
 def overwrite_sheet_df(spreadsheet, title, df):
     headers = [clean_header_text(c) for c in df.columns]
     lock = _get_server_runtime()["write_lock"]
@@ -902,6 +1048,7 @@ def make_backup_workbook(spreadsheet):
         SHEET_GUIDE_CRITERIA,
         "Guides",
         SHEET_PORTAL_SETTINGS,
+        MASTER_MARKS_SHEET,
         SHEET_MARKS_INHOUSE,
         SHEET_MARKS_OFFCAMPUS,
         SHEET_GUIDE_MARKS_INHOUSE,
@@ -1243,12 +1390,6 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
 
 
 def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Parse an Excel workbook into two separate DataFrames for two separate Google Sheet tabs:
-      1. panel_criteria_df -> saved to 'Criteria' tab (from 'In-House' and 'Off-Campus Internship' sheets)
-      2. guide_criteria_df -> saved to 'Guide_Criteria' tab (from 'Guide' / 'guide' sheet,
-         or separate 'Guide In-House' / 'Guide Off-Campus Internship' sheets; falls back to Panel rubrics if omitted).
-    """
     name = uploaded_file.name.lower()
     if name.endswith(".csv"):
         raise ValueError(
@@ -1571,10 +1712,12 @@ def clear_guide_auth_state():
 # ---------------------------------------------------------
 # 4. HEADER BANNER & TABS
 # ---------------------------------------------------------
+active_review_global = get_active_review()
+
 st.markdown(
-    """
+    f"""
     <div class="banner-box">
-        <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • OTP-SECURED EVALUATION SUITE</div>
+        <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • ACTIVE PHASE: {esc(active_review_global)}</div>
         <h2>🎓 VIT SCORE — PROJECT REVIEW EVALUATION PORTAL</h2>
         <p>School of Computer Science and Engineering &amp; Information Systems • Panel &amp; Guide Mark Submission</p>
     </div>
@@ -1594,6 +1737,8 @@ tab_panel, tab_guide, tab_admin = st.tabs(
 # 5. TAB 1: PANEL IN-CHARGE MARK ENTRY (WITH HARDENED OTP)
 # ---------------------------------------------------------
 with tab_panel:
+    active_review = get_active_review()
+
     if st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
         clear_panel_auth_state()
         st.warning("Panel session expired after 30 minutes. Please verify via OTP again.")
@@ -1603,7 +1748,7 @@ with tab_panel:
 
     if not (active_panel and active_user):
         st.markdown(
-            '<div class="section-card"><h3>🔑 Panel In-charge OTP Authentication</h3></div>',
+            f'<div class="section-card"><h3>🔑 Panel In-charge OTP Authentication ({esc(active_review)})</h3></div>',
             unsafe_allow_html=True,
         )
         col1, col2, col3 = st.columns([2, 2, 1])
@@ -1641,7 +1786,6 @@ with tab_panel:
                         if matched.empty:
                             st.error("Invalid Panel Number or Email/Username. Check your assigned Panel Number and Email.")
                         else:
-                            # Strictly derive OTP destination from the Panels sheet (never trust user-supplied domain)
                             vit_domain = str(st.secrets.get("VIT_EMAIL_DOMAIN", "vit.ac.in")).strip().lower()
                             sheet_recipients = set()
                             for _, mr in matched.iterrows():
@@ -1657,7 +1801,6 @@ with tab_panel:
                                 )
                             else:
                                 recipient = next(iter(sheet_recipients))
-                                # If user typed a full email, ensure its domain matches the registered recipient
                                 if "@" in user_input and user_input != recipient:
                                     st.error(
                                         "The email address entered does not match the registered email for this Panel."
@@ -1781,7 +1924,7 @@ with tab_panel:
                     p for p in [f"Venue: **{venue_info}**" if venue_info else "", f"Slot: **{slot_info}**" if slot_info else ""] if p
                 )
                 st.success(
-                    f"✅ OTP Verified | Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}** (`{active_user}`)"
+                    f"✅ OTP Verified | Phase: **{active_review}** | Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}** (`{active_user}`)"
                     + (f" | {extra_meta}" if extra_meta else "")
                 )
 
@@ -1810,11 +1953,11 @@ with tab_panel:
                     marks_offcampus_df = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers))
 
                     st.markdown(
-                        '<div class="section-card-teal"><h3>📝 Panel Student Evaluation Entry</h3></div>',
+                        f'<div class="section-card-teal"><h3>📝 Panel Student Evaluation Entry ({esc(active_review)})</h3></div>',
                         unsafe_allow_html=True,
                     )
                     st.caption(
-                        "Press Tab to move smoothly across criteria fields. Minimum and maximum bounds are enforced natively and verified server-side before saving. Panel Remarks are mandatory."
+                        f"Press Tab to move smoothly across criteria fields. Marks are automatically saved to '{MASTER_MARKS_SHEET}' under Label_N - {active_review} & Total - {active_review} so previous reviews are never overwritten."
                     )
 
                     saved_count = 0
@@ -1869,7 +2012,7 @@ with tab_panel:
                                 else "ptype-pill-inhouse"
                             )
                             st.markdown(
-                                f'<div class="{pill_cls}">📂 Panel Rubric ({esc(SHEET_PANEL_CRITERIA)}): {esc(stu_proj_type)} ({len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {esc(target_sheet_name)})</div>',
+                                f'<div class="{pill_cls}">📂 Panel Rubric ({esc(SHEET_PANEL_CRITERIA)}): {esc(stu_proj_type)} ({len(crit_records)} Criteria • Max {max_possible:.1f} → {esc(MASTER_MARKS_SHEET)} [{esc(active_review)}])</div>',
                                 unsafe_allow_html=True,
                             )
 
@@ -1927,7 +2070,7 @@ with tab_panel:
                                     )
 
                                 save_clicked = st.form_submit_button(
-                                    f"💾 Save Marks for {reg_no}",
+                                    f"💾 Save {active_review} Marks for {reg_no}",
                                     disabled=is_locked,
                                 )
 
@@ -1953,6 +2096,20 @@ with tab_panel:
                                         "Updated_By": active_user,
                                         "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                                     }
+                                    # 1. Save to the auto-created unified master sheet under Label_N - <active_review>
+                                    write_to_auto_master_sheet(
+                                        ss,
+                                        review_label=active_review,
+                                        reg_no=reg_no,
+                                        student_name=stu_name,
+                                        panel_no=official_panel_no,
+                                        project_type=stu_proj_type,
+                                        status=new_record["Status"],
+                                        validated_scores=validated_scores,
+                                        computed_total=computed_total,
+                                        remarks=clean_remarks,
+                                    )
+                                    # 2. Save to current working panel sheet for lock/export checks
                                     upsert_record(
                                         ss,
                                         target_sheet_name,
@@ -1961,7 +2118,6 @@ with tab_panel:
                                         reg_no,
                                         new_record,
                                     )
-                                    # Ensure uniqueness across In-House vs Off-Campus sheets
                                     delete_record_by_key(ss, opposite_sheet_name, "Reg_No", reg_no)
                                     append_audit(
                                         ss,
@@ -1969,10 +2125,10 @@ with tab_panel:
                                         active_user,
                                         official_panel_no,
                                         reg_no,
-                                        f"Sheet={target_sheet_name}; Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
+                                        f"Phase={active_review}; Master={MASTER_MARKS_SHEET}; Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
                                     )
                                     st.success(
-                                        f"Saved {stu_proj_type} marks & remarks for {reg_no} ({stu_name}) in {target_sheet_name}."
+                                        f"Saved {active_review} marks for {reg_no} ({stu_name}) into '{MASTER_MARKS_SHEET}'."
                                     )
                                     time.sleep(0.4)
                                     st.rerun()
@@ -1982,7 +2138,7 @@ with tab_panel:
                     st.markdown(
                         f"""
                         <div class="progress-banner">
-                            📊 Evaluation Progress: {saved_count} / {total_stu_count} valid student records saved for Panel {esc(official_panel_no)} ({pct}%)
+                            📊 Evaluation Progress ({esc(active_review)}): {saved_count} / {total_stu_count} valid student records saved for Panel {esc(official_panel_no)} ({pct}%)
                             <div class="progress-track">
                                 <div class="progress-fill" style="width: {pct}%;"></div>
                             </div>
@@ -2008,7 +2164,6 @@ with tab_panel:
                                 st.error("This panel has already been submitted. Refresh the page.")
                                 st.stop()
 
-                            # Independent live verification of every assigned student before locking
                             all_ok, missing_regs = verify_all_panel_students_saved(
                                 panel_students,
                                 official_panel_no,
@@ -2043,7 +2198,7 @@ with tab_panel:
                                 active_user,
                                 official_panel_no,
                                 "",
-                                f"Final submission verified ({len(panel_students)} students)",
+                                f"Phase={active_review}; Final submission verified ({len(panel_students)} students)",
                             )
                             st.success(f"Panel {official_panel_no} marks locked and submitted to Admin!")
                             st.rerun()
@@ -2123,7 +2278,6 @@ with tab_guide:
                             if guide_erp_input:
                                 matched_g = matched_g[matched_g["ERP_Norm"] == norm_erp(guide_erp_input)]
 
-                            # Deduplicate identical ERP+Email pairs only; reject conflicting/ambiguous matches
                             unique_identities = matched_g[["ERP_Norm", "Email_Clean"]].drop_duplicates()
 
                             if matched_g.empty:
@@ -2281,7 +2435,7 @@ with tab_guide:
                             unsafe_allow_html=True,
                         )
                         st.caption(
-                            f"Guide rubrics are loaded from '{SHEET_GUIDE_CRITERIA}' and saved to 'Guide_Marks_InHouse' / 'Guide_Marks_OffCampus'. Bounds are enforced natively and server-side."
+                            f"Guide rubrics are loaded from '{SHEET_GUIDE_CRITERIA}' and automatically saved to '{MASTER_MARKS_SHEET}' under Label_N - Guide & Total - Guide."
                         )
 
                         g_saved_count = 0
@@ -2337,7 +2491,7 @@ with tab_guide:
                                     else "ptype-pill-inhouse"
                                 )
                                 st.markdown(
-                                    f'<div class="{pill_cls}">📂 Guide Rubric ({esc(SHEET_GUIDE_CRITERIA)} • {esc(stu_proj_type)}): {len(crit_records)} Criteria • Max {max_possible:.1f} → Sheet: {esc(target_sheet_name)}</div>',
+                                    f'<div class="{pill_cls}">📂 Guide Rubric ({esc(SHEET_GUIDE_CRITERIA)} • {esc(stu_proj_type)}): {len(crit_records)} Criteria • Max {max_possible:.1f} → {esc(MASTER_MARKS_SHEET)} [Guide]</div>',
                                     unsafe_allow_html=True,
                                 )
 
@@ -2423,6 +2577,20 @@ with tab_guide:
                                             "Updated_By": active_guide_email,
                                             "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                                         }
+                                        # 1. Save to the auto-created unified master sheet under Label_N - Guide
+                                        write_to_auto_master_sheet(
+                                            ss,
+                                            review_label="Guide",
+                                            reg_no=reg_no,
+                                            student_name=stu_name,
+                                            panel_no=stu_panel,
+                                            project_type=stu_proj_type,
+                                            status=new_record["Status"],
+                                            validated_scores=validated_scores,
+                                            computed_total=computed_total,
+                                            remarks=clean_g_remarks,
+                                        )
+                                        # 2. Save to working guide sheet for lock/export checks
                                         upsert_record(
                                             ss,
                                             target_sheet_name,
@@ -2438,10 +2606,10 @@ with tab_guide:
                                             active_guide_email,
                                             stu_panel,
                                             reg_no,
-                                            f"ERP={active_guide_erp}; Sheet={target_sheet_name}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
+                                            f"ERP={active_guide_erp}; Master={MASTER_MARKS_SHEET}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
                                         )
                                         st.success(
-                                            f"Saved Guide {stu_proj_type} marks & remarks for {reg_no} ({stu_name}) in {target_sheet_name}."
+                                            f"Saved Guide marks for {reg_no} ({stu_name}) into '{MASTER_MARKS_SHEET}'."
                                         )
                                         time.sleep(0.4)
                                         st.rerun()
@@ -2583,6 +2751,38 @@ with tab_admin:
             st.success("✅ Admin authenticated and connected to Google Sheets.")
 
             # ---------------------------------------------------------
+            # ADMIN CONTROL: ACTIVE REVIEW PHASE SWITCHER
+            # ---------------------------------------------------------
+            st.markdown(
+                '<div class="section-card"><h3>🔁 Active Review Phase Control</h3></div>',
+                unsafe_allow_html=True,
+            )
+            current_review = get_active_review()
+            r_col1, r_col2 = st.columns([3, 1])
+            with r_col1:
+                selected_review = st.selectbox(
+                    f"Select Active Review Phase (currently writing to '{MASTER_MARKS_SHEET}')",
+                    REVIEW_PHASES,
+                    index=REVIEW_PHASES.index(current_review),
+                    key="admin_review_selector",
+                )
+            with r_col2:
+                st.write("")
+                st.write("")
+                if st.button(
+                    "💾 Apply Review Phase",
+                    type="primary",
+                    use_container_width=True,
+                    disabled=(selected_review == current_review),
+                    key="admin_apply_review_btn",
+                ):
+                    set_active_review(ss, selected_review, admin_actor)
+                    append_audit(ss, "REVIEW_PHASE_CHANGED", admin_actor, "", "", f"{current_review} -> {selected_review}")
+                    st.cache_data.clear()
+                    st.success(f"Active review phase switched to **{selected_review}**.")
+                    st.rerun()
+
+            # ---------------------------------------------------------
             # ADMIN CONTROL: ENABLE / DISABLE GUIDE MARK ENTRY PORTAL
             # ---------------------------------------------------------
             st.markdown(
@@ -2662,6 +2862,7 @@ with tab_admin:
                             SHEET_PANEL_CRITERIA,
                             SHEET_GUIDE_CRITERIA,
                             SHEET_PORTAL_SETTINGS,
+                            MASTER_MARKS_SHEET,
                             SHEET_MARKS_INHOUSE,
                             SHEET_MARKS_OFFCAMPUS,
                             SHEET_GUIDE_MARKS_INHOUSE,
@@ -2687,7 +2888,6 @@ with tab_admin:
                         st.session_state.pop("reset_backup_bytes", None)
                         st.rerun()
 
-            # Step 1: Parse, Validate, Backup, and Preview (NO writes to Sheets yet)
             if preview_btn:
                 if pdf_file is None or crit_file is None:
                     st.warning("Please upload both the Panel Schedule PDF and the Evaluation Criteria Excel file.")
@@ -2733,7 +2933,6 @@ with tab_admin:
                     except Exception as parse_err:
                         st.error(f"Parsing / validation failed: {parse_err}")
 
-            # Step 2: Preview Tables & Explicit Confirmation to Save
             preview_data = st.session_state.get("pending_upload_preview")
             if preview_data:
                 p_panels = preview_data["panels_df"]
@@ -2764,21 +2963,20 @@ with tab_admin:
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 )
 
-                # Safe Default: False (never wipe existing marks/locks accidentally)
                 reset_marks_on_upload = st.checkbox(
-                    "⚠️ DANGER: Clear all existing Panel & Guide Marks and submission locks (start fresh review)",
+                    "⚠️ Clear working marks & submission locks to start a new review (All_Marks_Master is ALWAYS preserved)",
                     value=False,
                     key="reset_marks_on_upload",
                 )
                 confirm_wipe_marks = True
                 if reset_marks_on_upload:
-                    st.error(
-                        "Warning: Checking this option will permanently clear Marks_InHouse, Marks_OffCampus, "
-                        "Guide_Marks_InHouse, Guide_Marks_OffCampus, Submitted_Marks, Submitted_Guide_Marks, "
-                        "and reset Guide Mark Entry to DISABLED."
+                    st.warning(
+                        "Checking this clears Marks_InHouse, Marks_OffCampus, Guide_Marks_InHouse, "
+                        "Guide_Marks_OffCampus, Submitted_Marks, and Submitted_Guide_Marks. "
+                        f"Your unified '{MASTER_MARKS_SHEET}' sheet will NOT be cleared."
                     )
                     confirm_wipe_marks = st.checkbox(
-                        "I have downloaded the pre-upload backup above and explicitly confirm clearing all existing evaluation marks & locks.",
+                        "I confirm clearing the working mark sheets & locks for the new review.",
                         value=False,
                         key="confirm_wipe_marks_on_upload",
                     )
@@ -2831,6 +3029,7 @@ with tab_admin:
                                 completed_tabs.append(tab_name)
 
                             get_or_create_worksheet(ss, "Guides", ["Guide_ERP", "Guide_Name", "Guide_Email"])
+                            get_or_create_worksheet(ss, MASTER_MARKS_SHEET, _build_default_master_headers(4))
 
                             if reset_marks_on_upload:
                                 set_guide_entry_enabled(ss, False, admin_actor)
@@ -2856,15 +3055,14 @@ with tab_admin:
                         st.session_state.pop("pending_upload_preview", None)
                         st.success(
                             f"✅ Saved {len(p_panels)} Panels, {len(p_students)} Students, "
-                            f"{len(p_crit)} Panel Criteria ('{SHEET_PANEL_CRITERIA}'), "
-                            f"and {len(p_gcrit)} Guide Criteria ('{SHEET_GUIDE_CRITERIA}')!"
+                            f"{len(p_crit)} Panel Criteria, and {len(p_gcrit)} Guide Criteria!"
                         )
                         st.rerun()
                     except Exception as write_err:
                         st.error(
                             f"⚠️ Partial upload error: {write_err}\n\n"
                             f"Tabs already written: {', '.join(completed_tabs) or 'None'}. "
-                            "Your pre-upload safety backup remains available above—click 'Confirm & Save' to retry or restore from the backup workbook."
+                            "Your pre-upload safety backup remains available above."
                         )
 
             st.markdown(
@@ -2909,6 +3107,7 @@ with tab_admin:
                 else ["Guide_ERP", "Guide_Name", "Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
             )
 
+            all_master_df = read_live_sheet(MASTER_MARKS_SHEET, tuple(_build_default_master_headers(4)))
             marks_inhouse_admin = read_live_sheet(SHEET_MARKS_INHOUSE, tuple(inhouse_headers_admin))
             marks_offcampus_admin = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers_admin))
             g_marks_inhouse_admin = read_live_sheet(SHEET_GUIDE_MARKS_INHOUSE, tuple(g_inhouse_headers_admin))
@@ -2998,6 +3197,7 @@ with tab_admin:
                 )
 
                 with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
+                    all_master_df.to_excel(writer, index=False, sheet_name="All_Marks_Master")
                     exp_panel_ih.to_excel(writer, index=False, sheet_name="Panel_InHouse_Marks")
                     exp_panel_oc.to_excel(writer, index=False, sheet_name="Panel_OffCampus_Marks")
                     exp_guide_ih.to_excel(writer, index=False, sheet_name="Guide_InHouse_Marks")
@@ -3029,6 +3229,10 @@ with tab_admin:
                     st.cache_data.clear()
                     st.rerun()
 
+            if not all_master_df.empty:
+                with st.expander(f"📋 Preview Unified '{MASTER_MARKS_SHEET}' ({len(all_master_df)} Students)", expanded=False):
+                    st.dataframe(all_master_df, use_container_width=True, hide_index=True)
+
             # ---------------------------------------------------------
             # ADMIN ONE-CLICK GUIDE REMARKS EMAIL DISPATCH
             # ---------------------------------------------------------
@@ -3037,7 +3241,7 @@ with tab_admin:
                 unsafe_allow_html=True,
             )
             st.caption(
-                "Once all panels finalize their marks and remarks, click once below to match each student's Guide ERP ID against the 'Guides' tab (Guide_ERP, Guide_Name, Guide_Email) and send one consolidated remarks email per guide."
+                "Once all panels finalize their marks and remarks, click once below to match each student's Guide ERP ID against the 'Guides' tab and send one consolidated remarks email per guide."
             )
 
             all_panels_submitted = len(panels_df) > 0 and pending_count == 0
