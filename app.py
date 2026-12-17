@@ -3234,6 +3234,105 @@ with tab_admin:
                     st.dataframe(all_master_df, use_container_width=True, hide_index=True)
 
             # ---------------------------------------------------------
+            # ADMIN: "NOT POSTED" (PENDING) LIST PER REVIEW PHASE
+            # ---------------------------------------------------------
+            st.markdown(
+                '<div class="section-card-amber"><h3>⏳ Not Posted (Pending) Students List — All Reviews</h3></div>',
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                f"Checks every student from the 'Students' sheet against '{MASTER_MARKS_SHEET}' "
+                "to show who does NOT yet have a mark posted for Review 1, Review 2, Final Review, or Guide Review."
+            )
+
+            if students_master.empty:
+                st.info("Upload the Panel Schedule PDF first to generate Not Posted lists.")
+            else:
+                def _get_not_posted_df(review_label: str) -> pd.DataFrame:
+                    total_col = f"Total - {review_label}"
+                    posted_regs = set()
+
+                    if not all_master_df.empty and "Reg_No" in all_master_df.columns:
+                        if total_col in all_master_df.columns:
+                            posted_mask = all_master_df[total_col].astype(str).str.strip() != ""
+                            posted_regs = set(
+                                all_master_df.loc[posted_mask, "Reg_No"]
+                                .astype(str)
+                                .str.strip()
+                                .str.upper()
+                                .tolist()
+                            )
+
+                    stu_base = students_master.copy()
+                    stu_base["_reg_key"] = stu_base["Reg_No"].astype(str).str.strip().str.upper()
+                    not_posted = stu_base[~stu_base["_reg_key"].isin(posted_regs)].copy()
+                    not_posted.drop(columns=["_reg_key"], inplace=True, errors="ignore")
+
+                    cols_to_show = [
+                        c
+                        for c in ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Guide_ERP", "Guide_Name"]
+                        if c in not_posted.columns
+                    ]
+                    out_df = not_posted[cols_to_show].copy()
+                    out_df["Review_Phase"] = review_label
+                    out_df["Status"] = "NOT POSTED"
+                    return out_df
+
+                np_r1 = _get_not_posted_df("Review_1")
+                np_r2 = _get_not_posted_df("Review_2")
+                np_final = _get_not_posted_df("Final")
+                np_guide = _get_not_posted_df("Guide")
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Review 1 Not Posted", f"{len(np_r1)} / {len(students_master)}")
+                m2.metric("Review 2 Not Posted", f"{len(np_r2)} / {len(students_master)}")
+                m3.metric("Final Review Not Posted", f"{len(np_final)} / {len(students_master)}")
+                m4.metric("Guide Review Not Posted", f"{len(np_guide)} / {len(students_master)}")
+
+                np_t1, np_t2, np_t3, np_t4 = st.tabs(
+                    [
+                        f"Review 1 ({len(np_r1)})",
+                        f"Review 2 ({len(np_r2)})",
+                        f"Final Review ({len(np_final)})",
+                        f"Guide Review ({len(np_guide)})",
+                    ]
+                )
+                for tab_obj, df_np, label_name in [
+                    (np_t1, np_r1, "Review_1"),
+                    (np_t2, np_r2, "Review_2"),
+                    (np_t3, np_final, "Final"),
+                    (np_t4, np_guide, "Guide"),
+                ]:
+                    with tab_obj:
+                        if df_np.empty:
+                            st.success(f"All students have marks posted for **{label_name}**!")
+                        else:
+                            st.dataframe(df_np, use_container_width=True, hide_index=True)
+                            st.download_button(
+                                label=f"⬇️ Download {label_name} Not Posted CSV ({len(df_np)})",
+                                data=df_np.to_csv(index=False).encode("utf-8"),
+                                file_name=f"VIT_SCORE_Not_Posted_{label_name}_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                                mime="text/csv",
+                                key=f"dl_not_posted_{label_name}",
+                            )
+
+                np_excel_buf = io.BytesIO()
+                with pd.ExcelWriter(np_excel_buf, engine="openpyxl") as writer:
+                    np_r1.to_excel(writer, index=False, sheet_name="Not_Posted_Review_1")
+                    np_r2.to_excel(writer, index=False, sheet_name="Not_Posted_Review_2")
+                    np_final.to_excel(writer, index=False, sheet_name="Not_Posted_Final")
+                    np_guide.to_excel(writer, index=False, sheet_name="Not_Posted_Guide")
+
+                st.download_button(
+                    label="📥 Download All 4 Not Posted Lists (Excel Workbook)",
+                    data=np_excel_buf.getvalue(),
+                    file_name=f"VIT_SCORE_Not_Posted_All_Reviews_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="dl_not_posted_all_xlsx",
+                )
+
+            # ---------------------------------------------------------
             # ADMIN ONE-CLICK GUIDE REMARKS EMAIL DISPATCH
             # ---------------------------------------------------------
             st.markdown(
@@ -3489,3 +3588,4 @@ with tab_admin:
 
         except Exception as e:
             st.error(f"Google Sheets connection error: {e}")
+```[cite: 1]
