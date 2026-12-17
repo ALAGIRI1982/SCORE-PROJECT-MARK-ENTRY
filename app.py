@@ -1,3590 +1,3572 @@
-"""VIT SCORE Project Review Evaluation Portal.
-
-Required Streamlit secrets:
-[gcp_service_account]  # standard Google service-account JSON fields
-...
-GOOGLE_SHEET_ID = "your_google_sheet_id"
-ADMIN_USER = "your_admin_username"
-ADMIN_PASS = "use-a-long-unique-password"
-
-# Optional Security Secrets:
-# OTP_SECRET = "long-random-hmac-signing-key"
-# VIT_EMAIL_DOMAIN = "vit.ac.in"
-
-# SMTP Settings for Faculty/Guide Email OTP & Admin Guide Remarks Dispatch
-SMTP_SERVER = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_EMAIL = "your-sender-email@gmail.com"
-SMTP_PASSWORD = "your-16-char-app-password"
-
-Share the Google Sheet with the service-account email as Editor.
-Google Sheet tab 'Guides' columns: Guide_ERP | Guide_Name | Guide_Email
-Criteria Excel tabs: 'In-House', 'Off-Campus Internship', and 'Guide' (or 'guide')
-Google Sheet rubric tabs: 'Criteria' (Panel) and 'Guide_Criteria' (Guide)
-Master Sheet tab 'All_Marks_Master' is created automatically with generic Label_N - <Review> columns.
-"""
+import datetime
 import io
+import math
+import os
 import re
-import html
-import hmac
-import time
-import random
-import secrets
-import smtplib
-import hashlib
 import threading
-from email.message import EmailMessage
-from datetime import datetime
+from collections import defaultdict
+from tkinter import filedialog, messagebox, simpledialog, ttk
+import customtkinter as ctk
+import numpy as np
 import pandas as pd
-import pdfplumber
-import streamlit as st
-import gspread
-from gspread.exceptions import APIError, WorksheetNotFound
-from google.oauth2.service_account import Credentials
+from PIL import Image
+from fpdf import FPDF, XPos, YPos
+from docx import Document
+from docx.shared import Inches, Pt, RGBColor
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 
-try:
-    from requests.exceptions import RequestException
-except ImportError:
-    RequestException = OSError
+DEFAULT_EXAM_TITLE = "FAT"
 
-# ---------------------------------------------------------
-# 1. PAGE CONFIG & VIBRANT COLORFUL HIGH-CONTRAST CSS
-# ---------------------------------------------------------
-st.set_page_config(
-    page_title="VIT SCORE — Project Review Evaluation Portal",
-    page_icon="🎓",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
 
-st.markdown(
-    """
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+# =====================================================================
+# 1. BACKEND DATA & VALIDATION HELPERS
+# =====================================================================
 
-    html, body, [class*="css"] {
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
-    }
+def prepare_clean_logo(logo_path: str) -> Image.Image:
+    """Convert black background to white and crop tightly in memory."""
+    raw = Image.open(logo_path).convert("RGBA")
+    arr = np.array(raw)
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
 
-    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
-        background: linear-gradient(135deg, #fdf2f8 0%, #ede9fe 32%, #e0f2fe 68%, #ecfdf5 100%) !important;
-        color: #0f172a !important;
-    }
+    mask_bg = (r < 25) & (g < 25) & (b < 25)
+    arr[mask_bg] = [255, 255, 255, 0]
 
-    label, p, span, div, h1, h2, h3, h4,
-    [data-testid="stWidgetLabel"] p,
-    [data-testid="stMarkdownContainer"] p {
-        color: #0f172a !important;
-    }
+    clean = Image.fromarray(arr, "RGBA")
+    bbox = clean.getbbox()
+    if bbox:
+        clean = clean.crop(bbox)
 
-    .banner-box {
-        background: linear-gradient(125deg, #4c1d95 0%, #7c3aed 38%, #db2777 75%, #f59e0b 100%);
-        padding: 26px 32px;
-        border-radius: 18px;
-        margin-bottom: 22px;
-        border: 2px solid rgba(255, 255, 255, 0.35);
-        box-shadow: 0 12px 28px rgba(109, 40, 217, 0.28);
-        position: relative;
-        overflow: hidden;
-    }
-    .banner-badge {
-        display: inline-block;
-        background: rgba(255, 255, 255, 0.2);
-        backdrop-filter: blur(6px);
-        color: #ffffff !important;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-size: 0.78rem !important;
-        font-weight: 700 !important;
-        letter-spacing: 0.8px;
-        text-transform: uppercase;
-        margin-bottom: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.35);
-    }
-    .banner-box h2 {
-        color: #ffffff !important;
-        margin: 0 0 6px 0 !important;
-        font-size: 1.85rem !important;
-        font-weight: 800 !important;
-        letter-spacing: 0.3px;
-        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
-    }
-    .banner-box p {
-        color: #fef3c7 !important;
-        margin: 0 !important;
-        font-size: 0.98rem !important;
-        font-weight: 600 !important;
-    }
+    white_bg = Image.new("RGBA", clean.size, (255, 255, 255, 255))
+    return Image.alpha_composite(white_bg, clean).convert("RGB")
 
-    .section-card {
-        background: linear-gradient(90deg, #ffffff 0%, #faf5ff 100%);
-        border-left: 6px solid #7c3aed;
-        border-top: 1px solid #e9d5ff;
-        border-right: 1px solid #e9d5ff;
-        border-bottom: 1px solid #e9d5ff;
-        padding: 14px 20px;
-        border-radius: 14px;
-        margin: 10px 0 16px 0;
-        box-shadow: 0 4px 14px rgba(124, 58, 237, 0.08);
-    }
-    .section-card h3 {
-        margin: 0 !important;
-        color: #5b21b6 !important;
-        font-size: 1.18rem !important;
-        font-weight: 800 !important;
-    }
 
-    .section-card-teal {
-        background: linear-gradient(90deg, #ffffff 0%, #ecfdf5 100%);
-        border-left: 6px solid #059669;
-        border-top: 1px solid #a7f3d0;
-        border-right: 1px solid #a7f3d0;
-        border-bottom: 1px solid #a7f3d0;
-        padding: 14px 20px;
-        border-radius: 14px;
-        margin: 12px 0 16px 0;
-        box-shadow: 0 4px 14px rgba(5, 150, 105, 0.08);
-    }
-    .section-card-teal h3 {
-        margin: 0 !important;
-        color: #065f46 !important;
-        font-size: 1.18rem !important;
-        font-weight: 800 !important;
-    }
+def natural_sort_key(text: str):
+    """Sort strings with embedded numbers numerically (e.g. EXTERNAL 1, EXTERNAL 2, ..., EXTERNAL 10)."""
+    return [int(part) if part.isdigit() else part.upper() for part in re.split(r"(\d+)", str(text))]
 
-    .section-card-amber {
-        background: linear-gradient(90deg, #ffffff 0%, #fffbeb 100%);
-        border-left: 6px solid #d97706;
-        border-top: 1px solid #fde68a;
-        border-right: 1px solid #fde68a;
-        border-bottom: 1px solid #fde68a;
-        padding: 14px 20px;
-        border-radius: 14px;
-        margin: 12px 0 16px 0;
-        box-shadow: 0 4px 14px rgba(217, 119, 6, 0.08);
-    }
-    .section-card-amber h3 {
-        margin: 0 !important;
-        color: #92400e !important;
-        font-size: 1.18rem !important;
-        font-weight: 800 !important;
-    }
 
-    .ptype-pill-inhouse {
-        display: inline-block;
-        background: #dbeafe;
-        color: #1e3a8a !important;
-        border: 1px solid #93c5fd;
-        padding: 3px 12px;
-        border-radius: 999px;
-        font-size: 0.82rem !important;
-        font-weight: 800 !important;
-        margin-bottom: 8px;
-    }
-    .ptype-pill-offcampus {
-        display: inline-block;
-        background: #ccfbf1;
-        color: #115e59 !important;
-        border: 1px solid #5eead4;
-        padding: 3px 12px;
-        border-radius: 999px;
-        font-size: 0.82rem !important;
-        font-weight: 800 !important;
-        margin-bottom: 8px;
-    }
+def normalize_name(name: str) -> str:
+    """Normalize faculty names for conflict checking (ignores titles and parenthetical details)."""
+    s = re.sub(r"\([^)]*\)", "", str(name)).upper().strip()
+    s = re.sub(r"^(DR\.?|MRS\.?|MR\.?|MS\.?|PROF\.?)\s+", "", s)
+    s = re.sub(r"[^A-Z0-9\s]", " ", s)
+    return " ".join(s.split())
 
-    .otp-banner {
-        background: linear-gradient(120deg, #eff6ff 0%, #f5f3ff 100%);
-        border: 2px solid #8b5cf6;
-        border-radius: 14px;
-        padding: 14px 18px;
-        margin: 10px 0 14px 0;
-        font-weight: 700;
-        color: #3b0764 !important;
-    }
 
-    .score-pill {
-        display: inline-block;
-        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-        border: 2px solid #6ee7b7;
-        color: #ffffff !important;
-        padding: 8px 18px;
-        border-radius: 999px;
-        font-weight: 800;
-        font-size: 0.98rem;
-        margin: 6px 0 12px 0;
-        box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
-    }
-    .score-pill span {
-        color: #ffffff !important;
-    }
-    .score-pill-ab {
-        display: inline-block;
-        background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
-        border: 2px solid #fde68a;
-        color: #ffffff !important;
-        padding: 8px 18px;
-        border-radius: 999px;
-        font-weight: 800;
-        font-size: 0.98rem;
-        margin: 6px 0 12px 0;
-        box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25);
-    }
-    .score-pill-ab span {
-        color: #ffffff !important;
-    }
+def normalize_prog_key(prog: str) -> str:
+    """Normalize programme names (e.g. 'M.Sc (AI)' -> 'mscai') for matching."""
+    return re.sub(r"[^a-z0-9]", "", str(prog).lower())
 
-    .progress-banner {
-        background: linear-gradient(120deg, #eff6ff 0%, #e0e7ff 50%, #fae8ff 100%);
-        border: 2px solid #818cf8;
-        border-radius: 14px;
-        padding: 16px 20px;
-        margin: 16px 0;
-        font-weight: 800;
-        color: #1e1b4b !important;
-        box-shadow: 0 4px 14px rgba(99, 102, 241, 0.12);
-    }
-    .progress-track {
-        width: 100%;
-        height: 12px;
-        background: #cbd5e1;
-        border-radius: 999px;
-        overflow: hidden;
-        margin-top: 10px;
-    }
-    .progress-fill {
-        height: 100%;
-        background: linear-gradient(90deg, #6366f1 0%, #ec4899 55%, #10b981 100%);
-        border-radius: 999px;
-        transition: width 0.4s ease;
-    }
 
-    .kpi-card {
-        padding: 18px 20px;
-        border-radius: 16px;
-        color: #ffffff !important;
-        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
-        margin-bottom: 12px;
-    }
-    .kpi-card .kpi-label {
-        font-size: 0.85rem !important;
-        font-weight: 700 !important;
-        text-transform: uppercase;
-        letter-spacing: 0.6px;
-        color: rgba(255, 255, 255, 0.9) !important;
-        margin-bottom: 4px;
-    }
-    .kpi-card .kpi-value {
-        font-size: 1.9rem !important;
-        font-weight: 800 !important;
-        color: #ffffff !important;
-        line-height: 1.1;
-    }
-    .kpi-indigo { background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); }
-    .kpi-emerald { background: linear-gradient(135deg, #059669 0%, #10b981 100%); }
-    .kpi-amber { background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%); }
-    .kpi-cyan { background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%); }
-
-    [data-baseweb="tab-list"] {
-        background: rgba(255, 255, 255, 0.9) !important;
-        backdrop-filter: blur(8px);
-        padding: 8px 12px;
-        border-radius: 14px;
-        border: 1.5px solid #ddd6fe;
-        box-shadow: 0 4px 14px rgba(109, 40, 217, 0.08);
-        gap: 10px;
-    }
-    button[data-baseweb="tab"] {
-        border-radius: 10px !important;
-        padding: 10px 20px !important;
-        transition: all 0.2s ease !important;
-    }
-    button[data-baseweb="tab"] p {
-        color: #475569 !important;
-        font-weight: 700 !important;
-        font-size: 0.98rem !important;
-    }
-    button[data-baseweb="tab"][aria-selected="true"] {
-        background: linear-gradient(120deg, #6d28d9 0%, #2563eb 100%) !important;
-        box-shadow: 0 4px 12px rgba(109, 40, 217, 0.28) !important;
-    }
-    button[data-baseweb="tab"][aria-selected="true"] p {
-        color: #ffffff !important;
-        font-weight: 800 !important;
-    }
-
-    input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] div {
-        background-color: #ffffff !important;
-        color: #0f172a !important;
-        border-color: #c4b5fd !important;
-        border-radius: 10px !important;
-    }
-    [data-baseweb="input"]:focus-within {
-        border-color: #7c3aed !important;
-        box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.22) !important;
-    }
-
-    [data-testid="stExpander"] {
-        background-color: #ffffff !important;
-        border: 2px solid #c4b5fd !important;
-        border-radius: 14px !important;
-        box-shadow: 0 4px 14px rgba(109, 40, 217, 0.07) !important;
-        margin-bottom: 12px !important;
-        overflow: hidden;
-    }
-    [data-testid="stExpander"] summary {
-        background: linear-gradient(90deg, #f5f3ff 0%, #eff6ff 55%, #fdf2f8 100%) !important;
-        padding: 12px 16px !important;
-        font-weight: 700 !important;
-    }
-    [data-testid="stExpander"] summary:hover {
-        background: linear-gradient(90deg, #ede9fe 0%, #dbeafe 55%, #fce7f3 100%) !important;
-    }
-
-    [data-testid="stFileUploaderDropzone"] {
-        background: linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%) !important;
-        border: 2.5px dashed #7c3aed !important;
-        border-radius: 14px !important;
-    }
-
-    [data-testid="stFileUploaderDropzone"] button,
-    button[kind="secondary"],
-    [data-testid="stDownloadButton"] button {
-        background: linear-gradient(120deg, #0284c7 0%, #2563eb 100%) !important;
-        color: #ffffff !important;
-        border: none !important;
-        border-radius: 10px !important;
-        font-weight: 700 !important;
-        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22) !important;
-        transition: transform 0.15s ease, box-shadow 0.15s ease !important;
-    }
-    [data-testid="stDownloadButton"] button p,
-    [data-testid="stDownloadButton"] button span,
-    button[kind="secondary"] p,
-    button[kind="secondary"] span,
-    [data-testid="stFileUploaderDropzone"] button span {
-        color: #ffffff !important;
-    }
-    button[kind="secondary"]:hover,
-    [data-testid="stDownloadButton"] button:hover {
-        background: linear-gradient(120deg, #0369a1 0%, #1d4ed8 100%) !important;
-        transform: translateY(-1px);
-        box-shadow: 0 6px 14px rgba(37, 99, 235, 0.3) !important;
-    }
-
-    button[kind="primary"] {
-        background: linear-gradient(120deg, #e11d48 0%, #db2777 50%, #9333ea 100%) !important;
-        color: #ffffff !important;
-        border: none !important;
-        border-radius: 10px !important;
-        font-weight: 800 !important;
-        box-shadow: 0 6px 16px rgba(219, 39, 119, 0.32) !important;
-        transition: transform 0.15s ease, box-shadow 0.15s ease !important;
-    }
-    button[kind="primary"] p, button[kind="primary"] span, button[kind="primary"] div {
-        color: #ffffff !important;
-    }
-    button[kind="primary"]:hover {
-        background: linear-gradient(120deg, #be123c 0%, #be185d 50%, #7e22ce 100%) !important;
-        transform: translateY(-1px);
-        box-shadow: 0 8px 20px rgba(219, 39, 119, 0.4) !important;
-    }
-    button[kind="primary"]:disabled {
-        background: #cbd5e1 !important;
-        box-shadow: none !important;
-    }
-
-    [data-testid="stDataFrame"] {
-        border: 2px solid #c4b5fd;
-        border-radius: 12px;
-        overflow: hidden;
-        background: #ffffff;
-    }
-    div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
-        min-height: 44px;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-# ---------------------------------------------------------
-# 2. CONSTANTS, SERVER-SIDE AUTH/RATE-LIMITING & SHEETS HELPERS
-# ---------------------------------------------------------
-SCOPES = [
-    "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive",
-]
-
-TYPE_INHOUSE = "In-House"
-TYPE_OFFCAMPUS = "Off-Campus Internship"
-TYPE_ALL = "All"
-
-SHEET_PANEL_CRITERIA = "Criteria"
-SHEET_GUIDE_CRITERIA = "Guide_Criteria"
-
-SHEET_MARKS_INHOUSE = "Marks_InHouse"
-SHEET_MARKS_OFFCAMPUS = "Marks_OffCampus"
-
-SHEET_GUIDE_MARKS_INHOUSE = "Guide_Marks_InHouse"
-SHEET_GUIDE_MARKS_OFFCAMPUS = "Guide_Marks_OffCampus"
-SHEET_SUBMITTED_GUIDE_MARKS = "Submitted_Guide_Marks"
-SHEET_PORTAL_SETTINGS = "Portal_Settings"
-SETTING_GUIDE_ENABLED = "GUIDE_ENTRY_ENABLED"
-
-# Auto-created unified Master Sheet with generic Label_N - <Review> columns
-MASTER_MARKS_SHEET = "All_Marks_Master"
-REVIEW_PHASES = ["Review_1", "Review_2", "Final"]
-ALL_REVIEW_LABELS = ["Review_1", "Review_2", "Final", "Guide"]
-REVIEW_TOTAL_COLS = [f"Total - {r}" for r in ALL_REVIEW_LABELS]
-SETTING_ACTIVE_REVIEW = "ACTIVE_REVIEW_PHASE"
-
-OTP_TTL_SECONDS = 300
-OTP_COOLDOWN_SECONDS = 30
-OTP_MAX_SENDS_WINDOW = 5
-OTP_WINDOW_SECONDS = 900
-OTP_MAX_ATTEMPTS = 5
-
-ADMIN_MAX_ATTEMPTS = 5
-ADMIN_LOCKOUT_SECONDS = 300
-
-
-def esc(value) -> str:
-    """Escape dynamic text safely before rendering inside HTML templates."""
-    return html.escape(str(value or ""), quote=True)
-
-
-def clean_header_text(text: str) -> str:
-    """Collapse internal newlines and repeated spaces so headers always match cleanly."""
-    return re.sub(r"\s+", " ", str(text or "")).strip()
-
-
-def norm_col_key(col_name: str) -> str:
-    """Canonical lowercase single-spaced key for resilient column lookups."""
-    return re.sub(r"\s+", " ", str(col_name or "")).strip().lower()
-
-
-def get_marks_sheet_name(project_type: str, is_guide: bool = False) -> str:
-    """Return dedicated Google Sheet tab name based on Project Type and Role (Panel vs Guide)."""
-    is_oc = normalize_project_type(project_type) == TYPE_OFFCAMPUS
-    if is_guide:
-        return SHEET_GUIDE_MARKS_OFFCAMPUS if is_oc else SHEET_GUIDE_MARKS_INHOUSE
-    return SHEET_MARKS_OFFCAMPUS if is_oc else SHEET_MARKS_INHOUSE
-
-
-def get_opposite_marks_sheet_name(project_type: str, is_guide: bool = False) -> str:
-    """Return the opposite project-type sheet name to prevent cross-type duplicate rows."""
-    is_oc = normalize_project_type(project_type) == TYPE_OFFCAMPUS
-    if is_guide:
-        return SHEET_GUIDE_MARKS_INHOUSE if is_oc else SHEET_GUIDE_MARKS_OFFCAMPUS
-    return SHEET_MARKS_INHOUSE if is_oc else SHEET_MARKS_OFFCAMPUS
-
-
-def _build_default_master_headers(num_labels: int = 4) -> list[str]:
-    headers = ["Reg_No", "Student_Name", "Panel_No", "Project_Type"]
-    for rev in ALL_REVIEW_LABELS:
-        headers.extend([f"Label_{i} - {rev}" for i in range(1, num_labels + 1)])
-        headers.extend([f"Total - {rev}", f"Status - {rev}", f"Remarks - {rev}"])
-    headers.append("Grand_Total")
-    return headers
-
-
-@st.cache_resource
-def _get_server_runtime():
-    """Shared process-level locks and persistent server-side auth/OTP state across sessions."""
-    return {
-        "write_lock": threading.Lock(),
-        "auth_lock": threading.Lock(),
-        "otps": {},
-        "otp_sends": {},
-        "admin_fails": {},
-        "fallback_hmac_key": secrets.token_bytes(32),
-    }
-
-
-def _get_hmac_key() -> bytes:
-    """Derive a stable server-side HMAC key from Streamlit secrets (or process fallback)."""
-    explicit = str(st.secrets.get("OTP_SECRET", "")).strip()
-    if explicit:
-        return explicit.encode("utf-8")
-    seed = f"{st.secrets.get('ADMIN_PASS', '')}|{st.secrets.get('GOOGLE_SHEET_ID', '')}"
-    if seed != "|":
-        return hashlib.sha256(seed.encode("utf-8")).digest()
-    return _get_server_runtime()["fallback_hmac_key"]
-
-
-def hmac_otp(otp: str, scope_id: str, identifier: str) -> str:
-    """Compute a keyed HMAC-SHA256 digest for OTP storage and verification."""
-    msg = f"{scope_id}:{identifier}:{otp}".encode("utf-8")
-    return hmac.new(_get_hmac_key(), msg, hashlib.sha256).hexdigest()
-
-
-def check_and_record_otp_send(scope_key: str) -> tuple[bool, str]:
-    """Enforce server-side OTP send cooldown and rolling request limit across all sessions."""
-    rt = _get_server_runtime()
-    now = time.time()
-    with rt["auth_lock"]:
-        timestamps = [t for t in rt["otp_sends"].get(scope_key, []) if now - t < OTP_WINDOW_SECONDS]
-        if timestamps and (now - timestamps[-1]) < OTP_COOLDOWN_SECONDS:
-            wait_s = int(OTP_COOLDOWN_SECONDS - (now - timestamps[-1])) + 1
-            rt["otp_sends"][scope_key] = timestamps
-            return False, f"Please wait {wait_s}s before requesting another OTP."
-        if len(timestamps) >= OTP_MAX_SENDS_WINDOW:
-            wait_m = max(1, int((OTP_WINDOW_SECONDS - (now - timestamps[0])) / 60) + 1)
-            rt["otp_sends"][scope_key] = timestamps
-            return False, f"Too many OTP requests. Try again in about {wait_m} minute(s)."
-        timestamps.append(now)
-        rt["otp_sends"][scope_key] = timestamps
-        return True, ""
-
-
-def store_server_otp(scope_key: str, otp_digest: str):
-    """Persist active OTP HMAC server-side, invalidating any previously issued OTP for this scope."""
-    rt = _get_server_runtime()
-    now = time.time()
-    with rt["auth_lock"]:
-        rt["otps"][scope_key] = {
-            "digest": otp_digest,
-            "expires_at": now + OTP_TTL_SECONDS,
-            "attempts": 0,
-        }
-
-
-def verify_server_otp(scope_key: str, candidate_digest: str) -> tuple[bool, str]:
-    """Verify OTP against server-side HMAC with persistent attempt limit and single-use invalidation."""
-    rt = _get_server_runtime()
-    now = time.time()
-    with rt["auth_lock"]:
-        entry = rt["otps"].get(scope_key)
-        if not entry:
-            return False, "No active OTP found (it may have expired or already been used). Please request a new OTP."
-        if now > entry["expires_at"]:
-            rt["otps"].pop(scope_key, None)
-            return False, "OTP has expired. Please request a new OTP."
-        if entry["attempts"] >= OTP_MAX_ATTEMPTS:
-            rt["otps"].pop(scope_key, None)
-            return False, "Too many incorrect OTP attempts. This OTP has been invalidated; request a new OTP."
-
-        if hmac.compare_digest(entry["digest"], candidate_digest):
-            rt["otps"].pop(scope_key, None)
-            return True, ""
-
-        entry["attempts"] += 1
-        remaining = max(0, OTP_MAX_ATTEMPTS - entry["attempts"])
-        if remaining == 0:
-            rt["otps"].pop(scope_key, None)
-            return False, "❌ Incorrect OTP. Maximum attempts reached; OTP invalidated. Please request a new OTP."
-        return False, f"❌ Incorrect OTP. {remaining} attempt(s) remaining."
-
-
-def check_admin_lockout(username: str) -> tuple[bool, str]:
-    """Server-side persistent lockout check for Administrator login."""
-    rt = _get_server_runtime()
-    now = time.time()
-    key = (username or "__default__").strip().lower()
-    with rt["auth_lock"]:
-        rec = rt["admin_fails"].get(key)
-        if not rec:
-            return False, ""
-        lock_until = rec.get("lock_until", 0.0)
-        if lock_until > now:
-            wait_s = int(lock_until - now) + 1
-            return True, f"Too many failed administrator attempts. Try again in {wait_s} seconds."
-        if lock_until and lock_until <= now:
-            rt["admin_fails"].pop(key, None)
-        return False, ""
-
-
-def record_admin_failure(username: str) -> int:
-    """Record a failed admin login attempt server-side and return remaining attempts."""
-    rt = _get_server_runtime()
-    now = time.time()
-    key = (username or "__default__").strip().lower()
-    with rt["auth_lock"]:
-        rec = rt["admin_fails"].get(key, {"count": 0, "lock_until": 0.0})
-        rec["count"] += 1
-        if rec["count"] >= ADMIN_MAX_ATTEMPTS:
-            rec["lock_until"] = now + ADMIN_LOCKOUT_SECONDS
-        rt["admin_fails"][key] = rec
-        return max(0, ADMIN_MAX_ATTEMPTS - rec["count"])
-
-
-def clear_admin_failures(username: str):
-    """Clear server-side failure counter after a valid admin login."""
-    rt = _get_server_runtime()
-    key = (username or "__default__").strip().lower()
-    with rt["auth_lock"]:
-        rt["admin_fails"].pop(key, None)
-
-
-def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
-    """Sends a 6-digit verification OTP to the Panel In-charge or Project Guide email."""
-    smtp_server = st.secrets.get("SMTP_SERVER", "smtp.gmail.com")
-    smtp_port = int(st.secrets.get("SMTP_PORT", 587))
-    sender_email = st.secrets.get("SMTP_EMAIL", "")
-    sender_password = st.secrets.get("SMTP_PASSWORD", "")
-
-    if not sender_email or not sender_password:
-        raise RuntimeError(
-            "SMTP email secrets (SMTP_EMAIL and SMTP_PASSWORD) are not configured in Streamlit secrets."
-        )
-
-    msg = EmailMessage()
-    msg["Subject"] = f"VIT SCORE OTP: {otp_code} ({context_label} Verification)"
-    msg["From"] = f"VIT SCORE Portal <{sender_email}>"
-    msg["To"] = recipient_email
-    msg.set_content(
-        f"Dear Faculty,\n\n"
-        f"Your One-Time Password (OTP) to access {context_label} on the VIT SCORE Project Review Evaluation Portal is:\n\n"
-        f"    {otp_code}\n\n"
-        f"This OTP is valid for 5 minutes and can only be used once. Do not share this code with anyone.\n\n"
-        f"Regards,\nVIT SCORE Evaluation System"
-    )
-
-    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(sender_email, sender_password)
-        server.send_message(msg)
-
-
-def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, student_rows: list[dict]):
-    """Sends a consolidated email of panel review remarks to a project guide matched by ERP ID."""
-    smtp_server = st.secrets.get("SMTP_SERVER", "smtp.gmail.com")
-    smtp_port = int(st.secrets.get("SMTP_PORT", 587))
-    sender_email = st.secrets.get("SMTP_EMAIL", "")
-    sender_password = st.secrets.get("SMTP_PASSWORD", "")
-
-    if not sender_email or not sender_password:
-        raise RuntimeError(
-            "SMTP email secrets (SMTP_EMAIL and SMTP_PASSWORD) are not configured in Streamlit secrets."
-        )
-
-    greeting_name = guide_name.strip() if guide_name and guide_name.strip() else f"Faculty (ERP: {guide_erp})"
-    lines = [
-        f"Dear {greeting_name},\n",
-        f"Please find below the project review panel remarks for your guided student(s) (Guide ERP ID: {guide_erp}):\n",
-    ]
-    for r in student_rows:
-        remark_text = str(r.get("Remarks", "")).strip() or "No specific remarks entered."
-        lines.append(
-            f"• {r['Reg_No']} — {r['Student_Name']} (Panel {r['Panel_No']} • {r['Project_Type']})\n"
-            f"  Project Title: {r.get('Project_Title', 'N/A')}\n"
-            f"  Attendance Status: {r.get('Status', 'PENDING')}\n"
-            f"  Panel Remarks: {remark_text}\n"
-        )
-    lines.append("Regards,\nVIT SCORE Project Evaluation System")
-
-    msg = EmailMessage()
-    msg["Subject"] = f"VIT SCORE — Project Review Panel Remarks (Guide ERP: {guide_erp})"
-    msg["From"] = f"VIT SCORE Portal <{sender_email}>"
-    msg["To"] = guide_email
-    msg.set_content("\n".join(lines))
-
-    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(sender_email, sender_password)
-        server.send_message(msg)
-
-
-@st.cache_resource
-def get_spreadsheet():
-    creds_dict = dict(st.secrets["gcp_service_account"])
-    creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
-    client = gspread.authorize(creds)
-    sheet_id = st.secrets["GOOGLE_SHEET_ID"]
-    return client.open_by_key(sheet_id)
-
-
-def run_with_retry(fn, retries=5, base_delay=1.5):
-    """Retries Google Sheets calls on transient HTTP 429/5xx and network/timeout failures."""
-    retryable_codes = ("429", "500", "502", "503", "504")
-    for attempt in range(retries):
-        try:
-            return fn()
-        except APIError as e:
-            err_str = str(e)
-            if any(code in err_str for code in retryable_codes) and attempt < retries - 1:
-                time.sleep(base_delay * (2 ** attempt) + random.uniform(0.1, 0.5))
-            else:
-                raise
-        except (RequestException, ConnectionError, TimeoutError, OSError):
-            if attempt < retries - 1:
-                time.sleep(base_delay * (2 ** attempt) + random.uniform(0.1, 0.5))
-            else:
-                raise
-
-
-def get_or_create_worksheet(spreadsheet, title, headers):
-    clean_headers = [clean_header_text(h) for h in headers]
-
-    def _op():
-        try:
-            return spreadsheet.worksheet(title)
-        except WorksheetNotFound:
-            ws = spreadsheet.add_worksheet(title=title, rows=2000, cols=max(20, len(clean_headers) + 5))
-            ws.append_row(clean_headers, value_input_option="USER_ENTERED")
-            return ws
-
-    return run_with_retry(_op)
-
-
-def _fetch_sheet_raw(title, default_cols):
-    ss = get_spreadsheet()
-
-    def _op():
-        try:
-            ws = ss.worksheet(title)
-        except WorksheetNotFound:
-            return pd.DataFrame(columns=default_cols)
-        values = ws.get_all_values()
-        if not values or len(values) < 2:
-            return pd.DataFrame(columns=default_cols)
-        headers = [clean_header_text(h) for h in values[0]]
-        df = pd.DataFrame(values[1:], columns=headers)
-        for col in default_cols:
-            clean_c = clean_header_text(col)
-            if clean_c not in df.columns:
-                df[clean_c] = ""
-        return df
-
-    return run_with_retry(_op)
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def read_static_sheet(title, default_cols):
-    return _fetch_sheet_raw(title, list(default_cols))
-
-
-@st.cache_data(ttl=30, show_spinner=False)
-def read_live_sheet(title, default_cols):
-    return _fetch_sheet_raw(title, list(default_cols))
-
-
-@st.cache_data(ttl=15, show_spinner=False)
-def is_guide_entry_enabled() -> bool:
-    """Checks Google Sheet Portal_Settings to see if Admin has enabled Guide Mark Entry."""
-    try:
-        df = _fetch_sheet_raw(
-            SHEET_PORTAL_SETTINGS, ["Setting_Key", "Value", "Updated_By", "Updated_At"]
-        )
-        if df.empty:
-            return False
-        matched = df[df["Setting_Key"].astype(str).str.strip().str.upper() == SETTING_GUIDE_ENABLED]
-        if matched.empty:
-            return False
-        val = str(matched.iloc[0]["Value"]).strip().upper()
-        return val in {"TRUE", "1", "YES", "ENABLED"}
-    except Exception:
-        return False
-
-
-def set_guide_entry_enabled(spreadsheet, enabled: bool, actor: str):
-    """Persists the Admin's Guide Mark Entry Enable/Disable state in Google Sheets."""
-    headers = ["Setting_Key", "Value", "Updated_By", "Updated_At"]
-    record = {
-        "Setting_Key": SETTING_GUIDE_ENABLED,
-        "Value": "TRUE" if enabled else "FALSE",
-        "Updated_By": actor,
-        "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-    }
-    upsert_record(spreadsheet, SHEET_PORTAL_SETTINGS, headers, "Setting_Key", SETTING_GUIDE_ENABLED, record)
-
-
-@st.cache_data(ttl=15, show_spinner=False)
-def get_active_review() -> str:
-    """Reads the active review phase from Portal_Settings (defaults to Review_1)."""
-    try:
-        df = _fetch_sheet_raw(
-            SHEET_PORTAL_SETTINGS, ["Setting_Key", "Value", "Updated_By", "Updated_At"]
-        )
-        if not df.empty:
-            matched = df[df["Setting_Key"].astype(str).str.strip().str.upper() == SETTING_ACTIVE_REVIEW]
-            if not matched.empty:
-                val = str(matched.iloc[0]["Value"]).strip()
-                if val in REVIEW_PHASES:
-                    return val
-    except Exception:
-        pass
-    return "Review_1"
-
-
-def set_active_review(spreadsheet, review_phase: str, actor: str):
-    """Persists the Admin's Active Review Phase (Review_1 / Review_2 / Final) in Portal_Settings."""
-    headers = ["Setting_Key", "Value", "Updated_By", "Updated_At"]
-    record = {
-        "Setting_Key": SETTING_ACTIVE_REVIEW,
-        "Value": review_phase,
-        "Updated_By": actor,
-        "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-    }
-    upsert_record(spreadsheet, SHEET_PORTAL_SETTINGS, headers, "Setting_Key", SETTING_ACTIVE_REVIEW, record)
-
-
-def write_to_auto_master_sheet(
-    spreadsheet,
-    review_label: str,        # "Review_1", "Review_2", "Final", or "Guide"
-    reg_no: str,
-    student_name: str,
-    panel_no: str,
-    project_type: str,
-    status: str,
-    validated_scores: dict,   # {"Presentation (Max 10.0)": 8.5, ...}
-    computed_total,
-    remarks: str,
-):
-    """
-    Automatically creates 'All_Marks_Master' if it doesn't exist yet,
-    maps criteria to 'Label_1 - <Review>', 'Label_2 - <Review>', etc.,
-    adds any missing Label_N columns dynamically, updates 'Total - <Review>',
-    and recalculates 'Grand_Total'.
-    """
-    lock = _get_server_runtime()["write_lock"]
-    target_key = str(reg_no).strip().lstrip("'").upper()
-
-    updates = {
-        f"Label_{i} - {review_label}": str(val)
-        for i, val in enumerate(validated_scores.values(), start=1)
-    }
-    updates[f"Total - {review_label}"] = str(computed_total)
-    updates[f"Status - {review_label}"] = str(status)
-    updates[f"Remarks - {review_label}"] = str(remarks)
-
-    default_headers = _build_default_master_headers(num_labels=max(4, len(validated_scores)))
-
-    with lock:
-        ws = get_or_create_worksheet(spreadsheet, MASTER_MARKS_SHEET, default_headers)
-
-        def _op():
-            values = ws.get_all_values()
-            if not values:
-                ws.append_row(default_headers, value_input_option="USER_ENTERED")
-                values = [default_headers]
-
-            old_headers = [clean_header_text(h) for h in values[0]]
-            headers = list(old_headers)
-
-            headers_changed = False
-            for col in [*updates.keys(), "Grand_Total"]:
-                clean_col = clean_header_text(col)
-                if clean_col not in headers:
-                    if clean_col != "Grand_Total" and "Grand_Total" in headers:
-                        headers.insert(headers.index("Grand_Total"), clean_col)
-                    else:
-                        headers.append(clean_col)
-                    headers_changed = True
-
-            if headers_changed:
-                ws.resize(cols=max(ws.col_count, len(headers) + 2))
-                ws.update(values=[headers], range_name="A1", value_input_option="USER_ENTERED")
-
-            reg_idx = headers.index("Reg_No")
-
-            match_row_num = None
-            row_dict = {}
-            for row_num, row in enumerate(values[1:], start=2):
-                if len(row) > reg_idx and str(row[reg_idx]).strip().lstrip("'").upper() == target_key:
-                    match_row_num = row_num
-                    padded = row + [""] * max(0, len(old_headers) - len(row))
-                    row_dict = dict(zip(old_headers, padded))
-                    break
-
-            row_dict["Reg_No"] = target_key
-            row_dict["Student_Name"] = student_name or row_dict.get("Student_Name", "")
-            row_dict["Panel_No"] = panel_no or row_dict.get("Panel_No", "")
-            row_dict["Project_Type"] = project_type or row_dict.get("Project_Type", "")
-
-            for col_name, val in updates.items():
-                row_dict[clean_header_text(col_name)] = val
-
-            grand = 0.0
-            has_numeric = False
-            for tcol in REVIEW_TOTAL_COLS:
-                raw_val = str(row_dict.get(tcol, "")).strip().upper()
-                if raw_val not in ("", "AB"):
-                    try:
-                        grand += float(raw_val)
-                        has_numeric = True
-                    except ValueError:
-                        pass
-            row_dict["Grand_Total"] = str(round(grand, 2)) if has_numeric else ""
-
-            new_row = [str(row_dict.get(h, "")) for h in headers]
-            if match_row_num is not None:
-                ws.update(values=[new_row], range_name=f"A{match_row_num}", value_input_option="USER_ENTERED")
-            else:
-                ws.append_row(new_row, value_input_option="USER_ENTERED")
-
-        run_with_retry(_op)
-
-    st.cache_data.clear()
-
-
-def overwrite_sheet_df(spreadsheet, title, df):
-    headers = [clean_header_text(c) for c in df.columns]
-    lock = _get_server_runtime()["write_lock"]
-    with lock:
-        ws = get_or_create_worksheet(spreadsheet, title, headers)
-
-        def _op():
-            ws.clear()
-            rows = [headers] + df.fillna("").astype(str).values.tolist()
-            ws.update(values=rows, range_name="A1", value_input_option="USER_ENTERED")
-
-        run_with_retry(_op)
-    st.cache_data.clear()
-
-
-def delete_record_by_key(spreadsheet, title, key_column, key_value):
-    """Remove any rows matching key_value from a worksheet (e.g., cross-type cleanup)."""
-    lock = _get_server_runtime()["write_lock"]
-    target = str(key_value).strip().lstrip("'").upper()
-    with lock:
-        def _op():
-            try:
-                ws = spreadsheet.worksheet(title)
-            except WorksheetNotFound:
-                return
-            values = ws.get_all_values()
-            if not values or len(values) < 2:
-                return
-            headers = [clean_header_text(h) for h in values[0]]
-            if key_column not in headers:
-                return
-            key_idx = headers.index(key_column)
-            matches = [
-                row_num
-                for row_num, row in enumerate(values[1:], start=2)
-                if len(row) > key_idx
-                and str(row[key_idx]).strip().lstrip("'").upper() == target
-            ]
-            for row_num in reversed(matches):
-                ws.delete_rows(row_num)
-
-        run_with_retry(_op)
-    st.cache_data.clear()
-
-
-def upsert_record(spreadsheet, title, headers, key_column, key_value, record):
-    """Thread-safe upsert with duplicate cleanup and post-write verification."""
-    clean_headers = [clean_header_text(h) for h in headers]
-    lock = _get_server_runtime()["write_lock"]
-    target_key = str(key_value).strip().lstrip("'").upper()
-
-    with lock:
-        ws = get_or_create_worksheet(spreadsheet, title, clean_headers)
-
-        def _op():
-            values = ws.get_all_values()
-            if not values:
-                ws.append_row(clean_headers, value_input_option="USER_ENTERED")
-                values = [clean_headers]
-            current_headers = [clean_header_text(x) for x in values[0]]
-            if key_column not in current_headers:
-                raise ValueError(f"Missing key column {key_column} in {title}.")
-            key_idx = current_headers.index(key_column)
-
-            norm_record = {norm_col_key(k): v for k, v in record.items()}
-
-            matches = [
-                row_num
-                for row_num, row in enumerate(values[1:], start=2)
-                if len(row) > key_idx
-                and str(row[key_idx]).strip().lstrip("'").upper() == target_key
-            ]
-            row_values = [
-                str(record[h] if h in record else norm_record.get(norm_col_key(h), ""))
-                for h in current_headers
-            ]
-            if matches:
-                ws.update(values=[row_values], range_name=f"A{matches[0]}", value_input_option="USER_ENTERED")
-                for row_num in reversed(matches[1:]):
-                    ws.delete_rows(row_num)
-            else:
-                ws.append_row(row_values, value_input_option="USER_ENTERED")
-
-            # Post-write verification & race-duplicate deduplication
-            verify_vals = ws.get_all_values()
-            if verify_vals and len(verify_vals) >= 2:
-                v_headers = [clean_header_text(x) for x in verify_vals[0]]
-                if key_column in v_headers:
-                    v_key_idx = v_headers.index(key_column)
-                    v_matches = [
-                        r_num
-                        for r_num, row in enumerate(verify_vals[1:], start=2)
-                        if len(row) > v_key_idx
-                        and str(row[v_key_idx]).strip().lstrip("'").upper() == target_key
-                    ]
-                    if not v_matches:
-                        raise RuntimeError(
-                            f"Post-write verification failed for {key_column}={key_value} in '{title}'."
-                        )
-                    if len(v_matches) > 1:
-                        ws.update(values=[row_values], range_name=f"A{v_matches[0]}", value_input_option="USER_ENTERED")
-                        for r_num in reversed(v_matches[1:]):
-                            ws.delete_rows(r_num)
-
-        run_with_retry(_op)
-    st.cache_data.clear()
-
-
-def append_audit(spreadsheet, action, actor, panel="", reg_no="", details=""):
-    headers = ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"]
-    lock = _get_server_runtime()["write_lock"]
-    with lock:
-        ws = get_or_create_worksheet(spreadsheet, "Audit_Log", headers)
-        run_with_retry(
-            lambda: ws.append_row(
-                [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, actor, panel, reg_no, details],
-                value_input_option="USER_ENTERED",
-            )
-        )
-
-
-def make_backup_workbook(spreadsheet):
-    names = [
-        "Panels",
-        "Students",
-        SHEET_PANEL_CRITERIA,
-        SHEET_GUIDE_CRITERIA,
-        "Guides",
-        SHEET_PORTAL_SETTINGS,
-        MASTER_MARKS_SHEET,
-        SHEET_MARKS_INHOUSE,
-        SHEET_MARKS_OFFCAMPUS,
-        SHEET_GUIDE_MARKS_INHOUSE,
-        SHEET_GUIDE_MARKS_OFFCAMPUS,
-        "Submitted_Marks",
-        SHEET_SUBMITTED_GUIDE_MARKS,
-        "Audit_Log",
-    ]
-    out = io.BytesIO()
-    with pd.ExcelWriter(out, engine="openpyxl") as writer:
-        for name in names:
-            try:
-                vals = run_with_retry(lambda n=name: spreadsheet.worksheet(n).get_all_values())
-                if vals:
-                    pd.DataFrame(vals[1:], columns=vals[0]).to_excel(
-                        writer, index=False, sheet_name=name[:31]
-                    )
-                else:
-                    pd.DataFrame().to_excel(writer, index=False, sheet_name=name[:31])
-            except WorksheetNotFound:
-                pd.DataFrame().to_excel(writer, index=False, sheet_name=name[:31])
-    out.seek(0)
-    return out.getvalue()
-
-
-# ---------------------------------------------------------
-# 3. NORMALIZATION, ERP ID EXTRACTION, PDF & CRITERIA PARSERS
-# ---------------------------------------------------------
-def extract_username(email_or_text):
-    text = str(email_or_text).replace("'", "").replace('"', "").strip().lower()
-    if "@" in text:
-        return re.sub(r"[^a-z0-9._-]", "", text.split("@")[0])
-    return re.sub(r"[^a-z0-9._-]", "", text)
-
-
-def norm_panel(val):
-    s = str(val).replace("'", "").replace('"', "").strip().upper()
-    s = re.sub(r"\.0+$", "", s)
-    s = re.sub(r"[^A-Z0-9]", "", s)
-    s = re.sub(r"^PANEL", "", s)
-    s = re.sub(r"^P(?=\d)", "", s)
-    return s.lstrip("0") or "0"
-
-
-def norm_erp(val) -> str:
-    """Normalize Guide ERP ID consistently (strips quotes, spaces, decimal .0, leading zeros)."""
-    if val is None or (isinstance(val, float) and pd.isna(val)):
-        return ""
-    s = str(val).replace("'", "").replace('"', "").strip().upper()
-    s = re.sub(r"\.0+$", "", s)
-    s = re.sub(r"[^A-Z0-9]", "", s)
-    if s.isdigit():
-        return s.lstrip("0") or "0"
-    return s
-
-
-def extract_erp_from_guide_text(guide_text: str) -> str:
-    """Extract ERP ID embedded inside the Guide Name cell from the PDF."""
-    text = str(guide_text or "").strip()
-    if not text:
-        return ""
-    labeled = re.search(r"\bERP(?:\s*ID|\s*NO\.?)?\s*[:#-]?\s*([A-Z0-9]{4,12})\b", text, re.IGNORECASE)
-    if labeled:
-        return norm_erp(labeled.group(1))
-    digits = re.search(r"\b(\d{4,10})\b", text)
-    if digits:
-        return norm_erp(digits.group(1))
-    return ""
+def get_programme_level(prog: str) -> str:
+    """Classify programme as 'PG' if it starts with 'M' (case-insensitive), else 'UG'."""
+    return "PG" if str(prog).strip().upper().startswith("M") else "UG"
 
 
 def normalize_project_type(val) -> str:
-    """Canonicalize Project Type or Sheet Name into 'In-House', 'Off-Campus Internship', or 'All'."""
-    if val is None or (isinstance(val, float) and pd.isna(val)):
-        return TYPE_INHOUSE
+    """Standardize Project Type into 'Off-Campus Internship' or 'In-House'."""
+    if pd.isna(val) or not str(val).strip() or str(val).strip().lower() == "nan":
+        raise ValueError("Project Type is blank. Enter 'In-House' or 'Off-Campus Internship'.")
     s = str(val).strip()
-    if not s or s.lower() == "nan":
-        return TYPE_INHOUSE
     norm = re.sub(r"[^a-z]", "", s.lower())
-    if norm == "all":
-        return TYPE_ALL
-    if any(k in norm for k in ("offcampus", "internship", "offsite")):
-        return TYPE_OFFCAMPUS
-    if any(k in norm for k in ("inhouse", "internal")):
-        return TYPE_INHOUSE
+    if norm in {"inhouse", "inhousereview", "internal"}:
+        return "In-House"
+    if norm in {"offcampus", "offcampusinternship", "internship", "offsiteinternship"}:
+        return "Off-Campus Internship"
+    raise ValueError(f"Unrecognized Project Type '{s}'. Use 'In-House' or 'Off-Campus Internship'.")
+
+
+def normalize_type_key(ptype: str) -> str:
+    return "offcampus" if normalize_project_type(ptype) == "Off-Campus Internship" else "inhouse"
+
+
+def normalize_date_key(date_str: str) -> str:
+    s = re.sub(r"\s+", " ", str(date_str).strip().lower()).replace("/", "-").replace(".", "-")
+    m = re.match(r"^(\d{1,2})-(\d{1,2})-(\d{2,4})$", s)
+    if m:
+        d, mo, y = m.groups()
+        return f"{int(d):02d}-{int(mo):02d}-{y}"
     return s
 
 
-def detect_project_type_in_text(text: str):
-    """Detect whether text explicitly mentions Off-Campus Internship or In-House."""
-    norm = re.sub(r"[^a-z]", "", str(text).lower())
-    if "offcampus" in norm or "offcampusinternship" in norm or "internship" in norm:
-        return TYPE_OFFCAMPUS
-    if "inhouse" in norm:
-        return TYPE_INHOUSE
+def date_sort_key(date_str: str):
+    """Chronological sort key for DD-MM-YYYY date strings."""
+    norm = normalize_date_key(date_str)
+    m = re.match(r"^(\d{2})-(\d{2})-(\d{2,4})$", norm)
+    if m:
+        d, mo, y = m.groups()
+        yr = int(y) + 2000 if len(y) == 2 else int(y)
+        return (0, yr, int(mo), int(d), norm)
+    return (1, 0, 0, 0, norm)
+
+
+def normalize_time_key(time_str: str) -> str:
+    """
+    Canonicalize time strings so variations like:
+      '10:0 AM TO 1:00 PM', '10:00 AM - 01:00 PM', and '10 AM TO 1 PM'
+    all produce the exact same normalized key ('10:00 am-1:00 pm').
+    """
+    s = str(time_str).strip().lower().replace("—", "-").replace("–", "-")
+    s = re.sub(r"\s+to\s+", "-", s)
+    s = re.sub(r"\s*-\s*", "-", s)
+    s = re.sub(r":(\d)(?!\d)", r":\g<1>0", s)
+    s = re.sub(r"(?<!:)(\b\d{1,2})\s*(am|pm)\b", r"\1:00 \2", s)
+    s = re.sub(r"\b0(\d):", r"\1:", s)
+    s = re.sub(r"(\d)(am|pm)\b", r"\1 \2", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def time_sort_key(time_str: str):
+    """Chronological sort key for time strings like '10:00 AM TO 1:00 PM'."""
+    norm = normalize_time_key(time_str)
+    m = re.search(r"(\d{1,2}):(\d{2})\s*(am|pm)?", norm)
+    if m:
+        hr = int(m.group(1))
+        mn = int(m.group(2))
+        mer = m.group(3) or ""
+        if mer == "pm" and hr != 12:
+            hr += 12
+        elif mer == "am" and hr == 12:
+            hr = 0
+        return (0, hr, mn, norm)
+    return (1, 0, 0, norm)
+
+
+def normalize_slot_key(date_str: str, time_str: str) -> tuple[str, str]:
+    return (normalize_date_key(date_str), normalize_time_key(time_str))
+
+
+def safe_str(val) -> str:
+    if pd.isna(val):
+        return ""
+    s = (
+        str(val)
+        .replace("—", "-")
+        .replace("–", "-")
+        .replace("’", "'")
+        .replace("‘", "'")
+        .replace("“", '"')
+        .replace("”", '"')
+    )
+    return s.encode("latin-1", "replace").decode("latin-1")
+
+
+def sanitize_filename(text: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9\-]+", "_", text.strip()).strip("_")
+    return clean or "FAT"
+
+
+def clean_mobile(val) -> str:
+    if pd.isna(val):
+        return ""
+    s = str(val).strip()
+    if s.endswith(".0"):
+        s = s[:-2]
+    return "" if s.lower() == "nan" else s
+
+
+def clean_email(val) -> str:
+    if pd.isna(val):
+        return ""
+    s = str(val).strip()
+    return "" if s.lower() == "nan" else s
+
+
+def clean_date_val(val) -> str:
+    if pd.isna(val):
+        return "TBD"
+    if isinstance(val, (pd.Timestamp, datetime.datetime, datetime.date)):
+        return val.strftime("%d-%m-%Y")
+    s = str(val).strip()
+    if not s or s.lower() == "nan":
+        return "TBD"
+    if re.match(r"^\d{4}-\d{2}-\d{2}\s+00:00:00$", s):
+        parts = s.split()[0].split("-")
+        return f"{parts[2]}-{parts[1]}-{parts[0]}"
+    m = re.match(r"^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})$", s)
+    if m:
+        d, mo, y = m.groups()
+        return f"{int(d):02d}-{int(mo):02d}-{y}"
+    return s
+
+
+def clean_time_val(val) -> str:
+    if pd.isna(val):
+        return "TBD"
+    if isinstance(val, datetime.time):
+        return val.strftime("%I:%M %p")
+    s = str(val).strip()
+    return "TBD" if not s or s.lower() == "nan" else s
+
+
+def format_faculty_display(name: str, mob: str = "", email: str = "", is_incharge: bool = False) -> str:
+    details = []
+    if mob:
+        details.append(f"Mob No: {mob}")
+    if is_incharge and email:
+        details.append(f"Mail: {email}")
+    return f"{name} ({', '.join(details)})" if details else name
+
+
+def find_col(columns, keywords):
+    cleaned = {c: re.sub(r"[^a-z0-9]", "", str(c).lower()) for c in columns}
+    for kw in keywords:
+        kw_clean = re.sub(r"[^a-z0-9]", "", kw.lower())
+        for orig_col, norm_col in cleaned.items():
+            if kw_clean in norm_col:
+                return orig_col
     return None
 
 
-def _extract_venue_and_slot(text: str) -> tuple[str, str]:
-    """Extract Venue/Room and Time/Slot metadata from schedule PDF header lines or banner cells."""
-    venue = ""
-    slot = ""
-    vm = re.search(
-        r"\b(?:Venue|Room(?:\s*No\.?)?|Hall|Cabin|Location)\s*[:\-]\s*([^|\n;,]+)",
-        text,
-        re.IGNORECASE,
-    )
-    if vm:
-        venue = clean_header_text(vm.group(1))
-    else:
-        bldg = re.search(r"\b((?:SJT|TT|PRP|MGB|SMV|CDMM|GDN|MB|CBMR)\s*[- ]?\s*[A-Z]?\d{2,4}[A-Z]?)\b", text, re.IGNORECASE)
-        if bldg:
-            venue = clean_header_text(bldg.group(1).upper())
+# =====================================================================
+# 2. FILE LOADERS (STUDENTS, 2-SHEET FAT FACULTY, ROOMS, 2-SESSION SCHEDULE)
+# =====================================================================
 
-    sm = re.search(
-        r"\b(?:Slot|Time|Timing|Session)\s*[:\-]\s*([^|\n;]+)",
-        text,
-        re.IGNORECASE,
-    )
-    if sm:
-        slot = clean_header_text(sm.group(1))
-    else:
-        tm = re.search(
-            r"\b(\d{1,2}[:.]\d{2}\s*(?:AM|PM)?\s*(?:-|to|–)\s*\d{1,2}[:.]\d{2}\s*(?:AM|PM)?)\b",
-            text,
-            re.IGNORECASE,
+def load_submissions_file(file_path: str) -> pd.DataFrame:
+    xls = pd.ExcelFile(file_path)
+    best_df = None
+    for sheet in xls.sheet_names:
+        raw = pd.read_excel(file_path, sheet_name=sheet, header=None)
+        for r_idx in range(min(15, len(raw))):
+            row_vals = [str(v).strip().lower() for v in raw.iloc[r_idx].tolist()]
+            has_reg = any("reg" in v or "roll" in v for v in row_vals)
+            has_student = any("student" in v or "name" in v for v in row_vals)
+            has_proj = any(k in v for v in row_vals for k in ("title", "guide", "gudie", "domain", "project"))
+            if has_reg and has_student and has_proj:
+                df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx).dropna(how="all").reset_index(drop=True)
+                if best_df is None or len(df) > len(best_df):
+                    best_df = df
+                break
+    if best_df is None:
+        target = "Submissions" if "Submissions" in xls.sheet_names else xls.sheet_names[0]
+        best_df = pd.read_excel(file_path, sheet_name=target).dropna(how="all").reset_index(drop=True)
+    best_df.columns = best_df.columns.astype(str).str.strip()
+    return best_df
+
+
+def load_fat_faculty_file(file_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Load File 2 containing two sheets:
+      1. 'External Examiner': External Name, Date, Session 1, Session 2
+      2. 'Internal Examiner': Faculty Name, Rank (1 to 4)
+    """
+    xls = pd.ExcelFile(file_path)
+    ext_sheet = None
+    int_sheet = None
+
+    for sheet in xls.sheet_names:
+        s_norm = re.sub(r"[^a-z]", "", sheet.lower())
+        if "external" in s_norm and ext_sheet is None:
+            ext_sheet = sheet
+        elif "internal" in s_norm and int_sheet is None:
+            int_sheet = sheet
+
+    if ext_sheet is None or int_sheet is None:
+        raise ValueError(
+            "FAT File 2 must contain two sheets named 'External Examiner' and 'Internal Examiner'. "
+            f"Found sheets: {', '.join(xls.sheet_names)}"
         )
-        if tm:
-            slot = clean_header_text(tm.group(1))
-    return venue, slot
+
+    raw_ext = pd.read_excel(file_path, sheet_name=ext_sheet, header=None)
+    df_ext = None
+    for r_idx in range(min(15, len(raw_ext))):
+        row_vals = [str(v).strip().lower() for v in raw_ext.iloc[r_idx].tolist()]
+        if any("name" in v or "external" in v for v in row_vals) and any("date" in v or "session" in v for v in row_vals):
+            df_ext = pd.read_excel(file_path, sheet_name=ext_sheet, header=r_idx).dropna(how="all").reset_index(drop=True)
+            break
+    if df_ext is None:
+        df_ext = pd.read_excel(file_path, sheet_name=ext_sheet).dropna(how="all").reset_index(drop=True)
+    df_ext.columns = df_ext.columns.astype(str).str.strip()
+
+    raw_int = pd.read_excel(file_path, sheet_name=int_sheet, header=None)
+    df_int = None
+    for r_idx in range(min(15, len(raw_int))):
+        row_vals = [str(v).strip().lower() for v in raw_int.iloc[r_idx].tolist()]
+        if any("name" in v for v in row_vals) and any("rank" in v for v in row_vals):
+            df_int = pd.read_excel(file_path, sheet_name=int_sheet, header=r_idx).dropna(how="all").reset_index(drop=True)
+            break
+    if df_int is None:
+        df_int = pd.read_excel(file_path, sheet_name=int_sheet).dropna(how="all").reset_index(drop=True)
+    df_int.columns = df_int.columns.astype(str).str.strip()
+
+    return df_ext, df_int
 
 
-def parse_schedule_pdf(pdf_bytes):
-    panels_dict = {}
-    students_rows = []
-    current_panel = "1"
-    current_incharge_name = ""
-    current_incharge_user = ""
-    current_venue = ""
-    current_slot = ""
-    current_panel_type = TYPE_INHOUSE
+def load_rooms_file(file_path: str) -> list[str]:
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".txt":
+        with open(file_path, "r", encoding="utf-8") as f:
+            rooms = [line.strip() for line in f if line.strip()]
+        return list(dict.fromkeys(rooms))
 
-    reg_pattern = re.compile(r"\b(2[0-9][A-Z]{2,4}[0-9]{4})\b", re.IGNORECASE)
-    email_pattern = re.compile(r"([a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", re.IGNORECASE)
-    panel_pattern = re.compile(
-        r"\b(?:PANEL\s*(?:NO\.?|NUMBER|:|-)?|P-)\s*0*(\d+[A-Z0-9_-]*)\b",
-        re.IGNORECASE,
-    )
+    df = pd.read_csv(file_path) if ext == ".csv" else pd.read_excel(file_path)
+    df = df.dropna(how="all").reset_index(drop=True)
+    df.columns = df.columns.astype(str).str.strip()
 
-    def _ensure_panel_entry(p_no, inc_name="", inc_email="", venue="", slot=""):
-        if p_no not in panels_dict:
-            panels_dict[p_no] = {
-                "Panel_No": p_no,
-                "Incharge_Name": inc_name,
-                "Incharge_Username": inc_email,
-                "Venue": venue,
-                "Slot": slot,
-            }
+    room_col = find_col(df.columns, ["room", "venue", "hall", "classroom", "lab", "location"])
+    block_col = find_col(df.columns, ["block", "building", "prefix"])
+
+    rooms = []
+    if room_col:
+        for _, row in df.iterrows():
+            r_val = str(row[room_col]).strip() if pd.notna(row[room_col]) else ""
+            if not r_val or r_val.lower() == "nan":
+                continue
+            if block_col and pd.notna(row[block_col]):
+                b_val = str(row[block_col]).strip()
+                full_room = f"{b_val} {r_val}" if b_val and b_val.lower() not in r_val.lower() else r_val
+            else:
+                full_room = r_val
+            rooms.append(full_room)
+    else:
+        target_col = df.columns[1] if len(df.columns) > 1 and "sno" in re.sub(r"[^a-z]", "", df.columns[0].lower()) else df.columns[0]
+        header_str = str(target_col).strip()
+        if re.search(r"\d", header_str) and not header_str.lower().startswith("unnamed"):
+            rooms.append(header_str)
+        for val in df[target_col].dropna():
+            s = str(val).strip()
+            if s and s.lower() != "nan":
+                rooms.append(s)
+
+    unique_rooms = list(dict.fromkeys(rooms))
+    if not unique_rooms:
+        raise ValueError("No valid room names found in the selected Room List file.")
+    return unique_rooms
+
+
+def load_programme_schedule_file(file_path: str) -> dict[tuple[str, str], dict]:
+    """
+    Load File 5 (FAT Schedule) containing:
+      Programme | Review Date | Session 1 | Session 2  (plus optional Project Type)
+    Also supports a single 'Time' column if Session 1 / Session 2 are not used.
+    """
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".csv":
+        raw_csv = pd.read_csv(file_path, header=None)
+        df = None
+        for r_idx in range(min(15, len(raw_csv))):
+            row_vals = [str(v).strip().lower() for v in raw_csv.iloc[r_idx].tolist()]
+            if any("prog" in v or "branch" in v or "course" in v for v in row_vals) and any("date" in v for v in row_vals):
+                df = pd.read_csv(file_path, header=r_idx).dropna(how="all").reset_index(drop=True)
+                break
+        if df is None:
+            df = pd.read_csv(file_path).dropna(how="all").reset_index(drop=True)
+    else:
+        xls = pd.ExcelFile(file_path)
+        df = None
+        for sheet in xls.sheet_names:
+            raw = pd.read_excel(file_path, sheet_name=sheet, header=None)
+            for r_idx in range(min(15, len(raw))):
+                row_vals = [str(v).strip().lower() for v in raw.iloc[r_idx].tolist()]
+                if any("prog" in v or "branch" in v or "course" in v for v in row_vals) and any("date" in v for v in row_vals):
+                    df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx).dropna(how="all").reset_index(drop=True)
+                    break
+            if df is not None:
+                break
+        if df is None:
+            df = pd.read_excel(file_path).dropna(how="all").reset_index(drop=True)
+
+    df.columns = df.columns.astype(str).str.strip()
+    prog_col = find_col(df.columns, ["programme", "program", "branch", "course"])
+    type_col = find_col(df.columns, ["projecttype", "category", "type"])
+    date_col = find_col(df.columns, ["reviewdate", "examdate", "fatdate", "date"])
+    s1_col = find_col(df.columns, ["session1", "s1", "fn", "morning", "slot1"])
+    s2_col = find_col(df.columns, ["session2", "s2", "an", "afternoon", "slot2"])
+    time_col = None if (s1_col or s2_col) else find_col(df.columns, ["reviewtime", "examtime", "fattime", "timeslot", "slot", "time"])
+
+    if not prog_col or not date_col or (not s1_col and not s2_col and not time_col):
+        raise ValueError(
+            "File 5 (FAT Schedule) must contain columns for 'Programme', 'Review Date', and "
+            "'Session 1' / 'Session 2' (or 'Time'). "
+            f"Found columns: {', '.join(df.columns)}"
+        )
+
+    schedule_map: dict[tuple[str, str], dict] = {}
+    for r_idx, row in df.iterrows():
+        raw_prog = str(row[prog_col]).strip() if pd.notna(row[prog_col]) else ""
+        if not raw_prog or raw_prog.lower() == "nan":
+            continue
+        norm_prog = normalize_prog_key(raw_prog)
+        rev_date = clean_date_val(row[date_col])
+        if rev_date == "TBD":
+            raise ValueError(f"File 5 row {r_idx + 2} ('{raw_prog}') has a missing Review Date.")
+
+        sessions: list[tuple[str, str]] = []
+        if s1_col or s2_col:
+            s1_val = clean_time_val(row[s1_col]) if s1_col else "TBD"
+            s2_val = clean_time_val(row[s2_col]) if s2_col else "TBD"
+            if s1_val != "TBD":
+                sessions.append(("Session 1", s1_val))
+            if s2_val != "TBD":
+                sessions.append(("Session 2", s2_val))
+        elif time_col:
+            t_val = clean_time_val(row[time_col])
+            if t_val != "TBD":
+                sessions.append(("Session 1", t_val))
+
+        if not sessions:
+            raise ValueError(
+                f"File 5 row {r_idx + 2} ('{raw_prog}' on {rev_date}) has no session time in Session 1 or Session 2."
+            )
+
+        entry = {"date": rev_date, "sessions": sessions}
+        raw_type = str(row[type_col]).strip() if (type_col and pd.notna(row[type_col])) else ""
+        if raw_type and raw_type.lower() != "nan":
+            t_key = normalize_type_key(raw_type)
+            schedule_map[(norm_prog, t_key)] = entry
+            if (norm_prog, "*") not in schedule_map:
+                schedule_map[(norm_prog, "*")] = entry
         else:
-            if inc_email and not panels_dict[p_no]["Incharge_Username"]:
-                panels_dict[p_no]["Incharge_Username"] = inc_email
-            if inc_name and not panels_dict[p_no]["Incharge_Name"]:
-                panels_dict[p_no]["Incharge_Name"] = inc_name
-            if venue and not panels_dict[p_no]["Venue"]:
-                panels_dict[p_no]["Venue"] = venue
-            if slot and not panels_dict[p_no]["Slot"]:
-                panels_dict[p_no]["Slot"] = slot
+            schedule_map[(norm_prog, "*")] = entry
 
-    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-        for page in pdf.pages:
-            page_text = page.extract_text() or ""
-            for line in page_text.splitlines():
-                if "in-charge" not in line.lower() and "incharge" not in line.lower():
-                    pm = panel_pattern.search(line)
-                    if pm:
-                        new_p = norm_panel(pm.group(1))
-                        if new_p != current_panel:
-                            current_panel = new_p
-                            current_venue = ""
-                            current_slot = ""
-                detected_line_type = detect_project_type_in_text(line)
-                if detected_line_type:
-                    current_panel_type = detected_line_type
+    if not schedule_map:
+        raise ValueError("No valid programme schedules found in File 5.")
+    return schedule_map
 
-                if not reg_pattern.search(line):
-                    v_found, s_found = _extract_venue_and_slot(line)
-                    if v_found:
-                        current_venue = v_found
-                    if s_found:
-                        current_slot = s_found
 
-                em = email_pattern.search(line)
-                if em and not reg_pattern.search(line):
-                    current_incharge_user = em.group(1).strip().lower()
-                    inc_name = (
-                        re.sub(r"\(.*?\)", "", line)
-                        .replace("Panel In-charge:", "")
-                        .strip(" :-|")
-                    )
-                    _ensure_panel_entry(
-                        current_panel, inc_name, current_incharge_user, current_venue, current_slot
-                    )
-                elif current_venue or current_slot:
-                    if current_panel in panels_dict:
-                        _ensure_panel_entry(current_panel, venue=current_venue, slot=current_slot)
+def validate_submission_data(df_sub: pd.DataFrame) -> list[str]:
+    errors = []
+    reg_col = find_col(df_sub.columns, ["registernumber", "regno", "register", "roll"])
+    prog_col = find_col(df_sub.columns, ["programme", "program", "branch"])
+    type_col = find_col(df_sub.columns, ["projecttype", "category", "type"])
+    guide_col = find_col(df_sub.columns, ["guidename", "gudiename", "guide", "supervisor"])
+    title_col = find_col(df_sub.columns, ["projecttitle", "papertitle", "title"])
+    if df_sub.empty:
+        errors.append("Student submission file contains no project records.")
+    if not reg_col:
+        errors.append("Register Number column was not found in the student file.")
+    if not prog_col:
+        errors.append("Programme column was not found in the student file.")
+    if not guide_col:
+        errors.append("Guide Name column was not found in the student file.")
+    if type_col:
+        for idx, value in df_sub[type_col].items():
+            try:
+                normalize_project_type(value)
+            except ValueError as exc:
+                errors.append(f"Excel row {idx + 2}: {exc}")
+    if reg_col:
+        duplicates = df_sub[reg_col].dropna().astype(str).str.strip()
+        duplicates = duplicates[duplicates.duplicated(keep=False)].unique().tolist()
+        if duplicates:
+            errors.append("Duplicate Register Number(s): " + ", ".join(duplicates[:20]))
+    if prog_col:
+        blank = df_sub[prog_col].isna() | (df_sub[prog_col].astype(str).str.strip() == "")
+        if blank.any():
+            errors.append(f"{int(blank.sum())} row(s) have a blank Programme.")
+    if title_col:
+        blank_titles = df_sub[title_col].isna() | (df_sub[title_col].astype(str).str.strip() == "")
+        if blank_titles.any():
+            errors.append(f"{int(blank_titles.sum())} row(s) have a blank Project Title.")
+    return errors
 
-            tables = page.extract_tables() or []
-            for table in tables:
-                for row in table:
-                    cells = [re.sub(r"\s+", " ", str(c or "")).strip() for c in row]
-                    joined = " | ".join(cells)
 
-                    if not reg_pattern.search(joined):
-                        if "in-charge" not in joined.lower() and "incharge" not in joined.lower():
-                            pm = panel_pattern.search(joined)
-                            if pm:
-                                new_p = norm_panel(pm.group(1))
-                                if new_p != current_panel:
-                                    current_panel = new_p
-                                    current_venue = ""
-                                    current_slot = ""
-                        banner_type = detect_project_type_in_text(joined)
-                        if banner_type:
-                            current_panel_type = banner_type
+# =====================================================================
+# 3. PRE-ALLOCATION EXTERNAL EXAMINER CALCULATOR & PANEL ENGINE
+# =====================================================================
 
-                        v_found, s_found = _extract_venue_and_slot(joined)
-                        if v_found:
-                            current_venue = v_found
-                        if s_found:
-                            current_slot = s_found
+def _parse_fat_external_sheet(df_ext: pd.DataFrame) -> dict[str, list[dict]]:
+    """
+    Parse File 2 'External Examiner' sheet (External Name, Date, Session 1, Session 2, optional ERP ID & Mobile).
+    If either Session 1 or Session 2 is blank, the External Examiner is willing for 1 session only.
+    """
+    name_col = find_col(df_ext.columns, ["externalname", "examinername", "facultyname", "name"])
+    date_col = find_col(df_ext.columns, ["date", "examdate", "fatdate", "reviewdate"])
+    s1_col = find_col(df_ext.columns, ["session1", "s1", "fn", "morning", "slot1"])
+    s2_col = find_col(df_ext.columns, ["session2", "s2", "an", "afternoon", "slot2"])
+    erp_col = find_col(df_ext.columns, ["erpid", "erp", "empid", "id"])
+    mob_col = find_col(df_ext.columns, ["mobile", "mob", "phone", "contact"])
 
-                        em = email_pattern.search(joined)
-                        if em:
-                            current_incharge_user = em.group(1).strip().lower()
-
-                    _ensure_panel_entry(
-                        current_panel,
-                        current_incharge_name,
-                        current_incharge_user,
-                        current_venue,
-                        current_slot,
-                    )
-
-                    rm = reg_pattern.search(joined)
-                    if rm:
-                        reg_no = rm.group(1).upper()
-                        row_panel = current_panel
-
-                        row_proj_type = current_panel_type
-                        for c in cells:
-                            c_type = detect_project_type_in_text(c)
-                            if c_type and len(c) <= 35:
-                                row_proj_type = c_type
-                                break
-
-                        non_reg_cells = [
-                            c
-                            for c in cells
-                            if c
-                            and reg_no not in c.upper()
-                            and not c.isdigit()
-                            and "@" not in c
-                            and not (detect_project_type_in_text(c) and len(c) <= 35)
-                        ]
-                        student_name = non_reg_cells[0] if len(non_reg_cells) >= 1 else ""
-                        project_title = non_reg_cells[1] if len(non_reg_cells) >= 2 else ""
-                        guide_raw = non_reg_cells[-1] if len(non_reg_cells) >= 3 else ""
-                        guide_erp = extract_erp_from_guide_text(guide_raw)
-
-                        students_rows.append(
-                            {
-                                "Panel_No": row_panel,
-                                "Reg_No": reg_no,
-                                "Student_Name": student_name,
-                                "Project_Type": normalize_project_type(row_proj_type),
-                                "Project_Title": project_title,
-                                "Guide_ERP": guide_erp,
-                                "Guide_Name": guide_raw,
-                            }
-                        )
-
-    panels_df = pd.DataFrame(list(panels_dict.values()))
-    if panels_df.empty:
-        panels_df = pd.DataFrame(
-            columns=["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot"]
+    if not name_col or not date_col or (not s1_col and not s2_col):
+        raise ValueError(
+            "File 2 'External Examiner' sheet must contain columns for 'External Name', 'Date', "
+            "'Session 1', and 'Session 2'."
         )
-    else:
-        panels_df["Panel_No"] = panels_df["Panel_No"].apply(norm_panel)
 
-    students_df = pd.DataFrame(students_rows).drop_duplicates(subset=["Reg_No"])
-    if students_df.empty:
-        students_df = pd.DataFrame(
-            columns=[
-                "Panel_No",
-                "Reg_No",
-                "Student_Name",
-                "Project_Type",
-                "Project_Title",
-                "Guide_ERP",
-                "Guide_Name",
-            ]
+    day_records: dict[tuple[str, str], dict] = {}
+    order_keys: list[tuple[str, str]] = []
+
+    for r_idx, row in df_ext.iterrows():
+        raw_name = str(row[name_col]).strip() if pd.notna(row[name_col]) else ""
+        if not raw_name or raw_name.lower() == "nan":
+            continue
+
+        date_disp = clean_date_val(row[date_col])
+        if date_disp == "TBD":
+            raise ValueError(f"External Examiner '{raw_name}' (row {r_idx + 2}) has a missing Date.")
+        date_key = normalize_date_key(date_disp)
+
+        s1_raw = clean_time_val(row[s1_col]) if s1_col else "TBD"
+        s2_raw = clean_time_val(row[s2_col]) if s2_col else "TBD"
+        s1_disp = "" if s1_raw == "TBD" else s1_raw
+        s2_disp = "" if s2_raw == "TBD" else s2_raw
+
+        if not s1_disp and not s2_disp:
+            raise ValueError(
+                f"External Examiner '{raw_name}' on {date_disp} has both Session 1 and Session 2 empty. "
+                "Provide at least one session time."
+            )
+
+        ext_norm = normalize_name(raw_name)
+        erp_str = clean_mobile(row[erp_col]) if erp_col else ""
+        mob_str = clean_mobile(row[mob_col]) if mob_col else ""
+        ext_display = format_faculty_display(raw_name, mob=mob_str, is_incharge=False)
+
+        key = (date_key, ext_norm)
+        if key not in day_records:
+            day_records[key] = {
+                "ext_name": ext_display,
+                "ext_raw_name": raw_name,
+                "ext_norm": ext_norm,
+                "ext_erp_id": erp_str,
+                "date_disp": date_disp,
+                "date_key": date_key,
+                "s1_time": s1_disp,
+                "s1_key": normalize_time_key(s1_disp) if s1_disp else "",
+                "s2_time": s2_disp,
+                "s2_key": normalize_time_key(s2_disp) if s2_disp else "",
+            }
+            order_keys.append(key)
+        else:
+            if s1_disp and not day_records[key]["s1_time"]:
+                day_records[key]["s1_time"] = s1_disp
+                day_records[key]["s1_key"] = normalize_time_key(s1_disp)
+            if s2_disp and not day_records[key]["s2_time"]:
+                day_records[key]["s2_time"] = s2_disp
+                day_records[key]["s2_key"] = normalize_time_key(s2_disp)
+            if erp_str and not day_records[key]["ext_erp_id"]:
+                day_records[key]["ext_erp_id"] = erp_str
+
+    by_date: dict[str, list[dict]] = defaultdict(list)
+    for k in order_keys:
+        rec = day_records[k]
+        by_date[rec["date_key"]].append(rec)
+
+    if not by_date:
+        raise ValueError("No valid External Examiner records found in File 2 'External Examiner' sheet.")
+    return by_date
+
+
+def _parse_fat_internal_sheet(df_int: pd.DataFrame) -> tuple[list[dict], dict[str, str]]:
+    """
+    Parse File 2 'Internal Examiner' sheet and sort from HIGHEST rank (4) down to LOWEST rank (1).
+    Each Internal Faculty member can be used in ONLY ONE session across ALL days.
+    """
+    name_col = find_col(df_int.columns, ["facultyname", "internalname", "name"]) or df_int.columns[0]
+    rank_col = find_col(df_int.columns, ["rank"]) or df_int.columns[-1]
+    erp_col = find_col(df_int.columns, ["erpid", "erp", "empid", "id"])
+    mob_col = find_col(df_int.columns, ["mobile", "mob", "phone", "contact"])
+    mail_col = find_col(df_int.columns, ["email", "mail"])
+
+    df_int = df_int[df_int[name_col].notna()].copy()
+    df_int[name_col] = df_int[name_col].astype(str).str.strip()
+    df_int = df_int[df_int[name_col] != ""].copy()
+    df_int[rank_col] = pd.to_numeric(df_int[rank_col], errors="coerce").fillna(1).astype(int)
+    df_int["Norm_Name"] = df_int[name_col].apply(normalize_name)
+
+    faculty_erp_map: dict[str, str] = {}
+    if erp_col:
+        for _, f_row in df_int.iterrows():
+            erp_str = clean_mobile(f_row[erp_col])
+            if erp_str and f_row["Norm_Name"] not in faculty_erp_map:
+                faculty_erp_map[f_row["Norm_Name"]] = erp_str
+
+    if erp_col:
+        df_int["_erp_num"] = pd.to_numeric(df_int[erp_col], errors="coerce").fillna(999999999)
+        df_sorted = df_int.sort_values(
+            by=[rank_col, "_erp_num", name_col],
+            ascending=[False, True, True],
+        ).reset_index(drop=True)
+    else:
+        df_sorted = df_int.sort_values(
+            by=[rank_col, name_col],
+            ascending=[False, True],
+        ).reset_index(drop=True)
+
+    internals: list[dict] = []
+    seen_norms: set[str] = set()
+    for _, row in df_sorted.iterrows():
+        norm_n = row["Norm_Name"]
+        if not norm_n or norm_n in seen_norms:
+            continue
+        seen_norms.add(norm_n)
+        erp_str = clean_mobile(row[erp_col]) if erp_col else faculty_erp_map.get(norm_n, "")
+        mob_str = clean_mobile(row[mob_col]) if mob_col else ""
+        mail_str = clean_email(row[mail_col]) if mail_col else ""
+        internals.append({
+            "pi_name": format_faculty_display(row[name_col], mob=mob_str, email=mail_str, is_incharge=True),
+            "pi_raw_name": row[name_col],
+            "pi_norm": norm_n,
+            "pi_erp_id": erp_str,
+            "rank": int(row[rank_col]),
+        })
+
+    if not internals:
+        raise ValueError("No valid faculty found in File 2 'Internal Examiner' sheet.")
+    return internals, faculty_erp_map
+
+
+def _compute_bucket_session_assignments(
+    bucket_meta: list[dict],
+    counts: list[int],
+) -> list[list[tuple[str, str]]]:
+    prog_date_session_counts: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+    result: list[list[tuple[str, str]]] = []
+
+    for b_idx, bm in enumerate(bucket_meta):
+        num_p = counts[b_idx]
+        sessions = bm["sessions"]
+        if len(sessions) == 1:
+            result.append([sessions[0]] * num_p)
+        else:
+            key = (bm["prog_key"], bm["date_key"])
+            assigned: list[tuple[str, str]] = []
+            for _ in range(num_p):
+                s_idx = 0 if prog_date_session_counts[key][0] <= prog_date_session_counts[key][1] else 1
+                prog_date_session_counts[key][s_idx] += 1
+                assigned.append(sessions[s_idx])
+            result.append(assigned)
+
+    return result
+
+
+def _can_fit_slots_on_date(
+    slots_needed: list[tuple[str, str]],
+    ext_records: list[dict],
+) -> bool:
+    if not slots_needed:
+        return True
+
+    avail_nodes: list[tuple[int, str, str]] = []
+    for e_idx, rec in enumerate(ext_records):
+        if rec["s1_key"]:
+            avail_nodes.append((e_idx, "s1", rec["s1_key"]))
+        if rec["s2_key"]:
+            avail_nodes.append((e_idx, "s2", rec["s2_key"]))
+
+    if len(slots_needed) > len(avail_nodes):
+        return False
+
+    adj: list[list[int]] = []
+    for t_key, _ in slots_needed:
+        opts = [n_idx for n_idx, (_, _, node_t) in enumerate(avail_nodes) if node_t == t_key]
+        if not opts:
+            return False
+        adj.append(opts)
+
+    match_node = [-1] * len(avail_nodes)
+
+    def dfs(u: int, visited: list[bool]) -> bool:
+        for v in adj[u]:
+            if visited[v]:
+                continue
+            visited[v] = True
+            if match_node[v] == -1 or dfs(match_node[v], visited):
+                match_node[v] = u
+                return True
+        return False
+
+    for u in range(len(slots_needed)):
+        visited = [False] * len(avail_nodes)
+        if not dfs(u, visited):
+            return False
+
+    return True
+
+
+def calculate_externals_needed_report(
+    df_sub: pd.DataFrame,
+    prog_schedule_map: dict[tuple[str, str], dict],
+    df_ext: pd.DataFrame | None = None,
+    df_int: pd.DataFrame | None = None,
+) -> tuple[str, bool, int]:
+    reg_col = find_col(df_sub.columns, ["registernumber", "regno", "register", "roll"])
+    prog_col = find_col(df_sub.columns, ["programme", "program", "branch"])
+    type_col = find_col(df_sub.columns, ["projecttype", "category", "type"])
+
+    df_work = df_sub.copy()
+    if reg_col:
+        df_work = df_work[df_work[reg_col].notna() & (df_work[reg_col].astype(str).str.strip() != "")].reset_index(drop=True)
+
+    df_work["_Prog"] = df_work[prog_col].fillna("General").astype(str).str.strip() if prog_col else "General"
+    df_work["_ProjType"] = df_work[type_col].apply(normalize_project_type) if type_col else "In-House"
+
+    type_order = {"In-House": 0, "Off-Campus Internship": 1}
+    prog_order = {p: idx for idx, p in enumerate(dict.fromkeys(df_work["_Prog"]))}
+    df_work["_p_ord"] = df_work["_Prog"].map(prog_order)
+    df_work["_t_ord"] = df_work["_ProjType"].map(type_order).fillna(2)
+    df_work = df_work.sort_values(by=["_p_ord", "_t_ord"], kind="mergesort").reset_index(drop=True)
+
+    bucket_groups = list(df_work.groupby(["_Prog", "_ProjType"], sort=False))
+    num_buckets = len(bucket_groups)
+    bucket_meta = []
+    buckets_by_date: dict[str, list[int]] = defaultdict(list)
+
+    for b_idx, ((prog_name, proj_type), g_df) in enumerate(bucket_groups):
+        p_key = normalize_prog_key(prog_name)
+        t_key = normalize_type_key(proj_type)
+        sched_entry = prog_schedule_map.get((p_key, t_key)) or prog_schedule_map.get((p_key, "*"))
+        if not sched_entry:
+            raise ValueError(
+                f"Missing FAT schedule in File 5 for Programme '{prog_name}' ({proj_type})."
+            )
+        rev_date = sched_entry["date"]
+        d_key = normalize_date_key(rev_date)
+        bucket_meta.append({
+            "b_idx": b_idx,
+            "prog_name": prog_name,
+            "prog_key": p_key,
+            "proj_type": proj_type,
+            "level": get_programme_level(prog_name),
+            "rev_date": rev_date,
+            "date_key": d_key,
+            "sessions": sched_entry["sessions"],
+            "size": len(g_df),
+        })
+        buckets_by_date[d_key].append(b_idx)
+
+    ext_by_date = _parse_fat_external_sheet(df_ext) if df_ext is not None else None
+    internals_cnt = None
+    if df_int is not None:
+        internals_list, _ = _parse_fat_internal_sheet(df_int)
+        internals_cnt = len(internals_list)
+
+    min_counts = [1] * num_buckets
+    min_sess_assign = _compute_bucket_session_assignments(bucket_meta, min_counts)
+
+    planned_counts = list(min_counts)
+    if ext_by_date is not None:
+        max_int_cap = internals_cnt if internals_cnt is not None else 9999
+
+        def check_date_fit(d_key: str, trial_counts: list[int]) -> bool:
+            ext_recs = ext_by_date.get(d_key, [])
+            if not ext_recs:
+                return False
+            sess_assign = _compute_bucket_session_assignments(bucket_meta, trial_counts)
+            slots = []
+            for bi in buckets_by_date[d_key]:
+                for _, st in sess_assign[bi]:
+                    slots.append((normalize_time_key(st), bucket_meta[bi]["level"]))
+            return _can_fit_slots_on_date(slots, ext_recs)
+
+        two_sess_buckets = [
+            i for i in range(num_buckets)
+            if len(bucket_meta[i]["sessions"]) == 2 and bucket_meta[i]["size"] >= 2
+        ]
+        two_sess_buckets.sort(key=lambda i: (-bucket_meta[i]["size"], i))
+        for b_idx in two_sess_buckets:
+            if sum(planned_counts) >= max_int_cap:
+                break
+            trial = list(planned_counts)
+            trial[b_idx] = 2
+            if check_date_fit(bucket_meta[b_idx]["date_key"], trial):
+                planned_counts = trial
+
+        while sum(planned_counts) < max_int_cap:
+            splittable = [i for i in range(num_buckets) if planned_counts[i] < bucket_meta[i]["size"]]
+            if not splittable:
+                break
+            splittable.sort(
+                key=lambda i: (
+                    bucket_meta[i]["size"] / planned_counts[i],
+                    math.ceil(bucket_meta[i]["size"] / planned_counts[i]),
+                    bucket_meta[i]["size"],
+                    -i,
+                ),
+                reverse=True,
+            )
+            expanded = False
+            for cand_idx in splittable:
+                trial = list(planned_counts)
+                trial[cand_idx] += 1
+                if check_date_fit(bucket_meta[cand_idx]["date_key"], trial):
+                    planned_counts = trial
+                    expanded = True
+                    break
+            if not expanded:
+                break
+
+    planned_sess_assign = _compute_bucket_session_assignments(bucket_meta, planned_counts)
+
+    sorted_d_keys = sorted(
+        buckets_by_date.keys(),
+        key=lambda dk: date_sort_key(bucket_meta[buckets_by_date[dk][0]]["rev_date"]),
+    )
+
+    total_avail_externals_sum = 0
+    total_min_externals_sum = 0
+    total_rec_externals_sum = 0
+    total_shortage_sum = 0
+    total_panels_formed_sum = 0
+    overall_feasible = True
+    day_blocks: list[str] = []
+
+    for day_idx, d_key in enumerate(sorted_d_keys, start=1):
+        b_indices = buckets_by_date[d_key]
+        disp_date = bucket_meta[b_indices[0]]["rev_date"]
+        date_students = sum(bucket_meta[i]["size"] for i in b_indices)
+        pg_buckets = sum(1 for i in b_indices if bucket_meta[i]["level"] == "PG")
+        ug_buckets = sum(1 for i in b_indices if bucket_meta[i]["level"] == "UG")
+
+        slot_panel_counts: dict[tuple[str, str], int] = defaultdict(int)
+        s1_min_panels = 0
+        s2_min_panels = 0
+
+        for i in b_indices:
+            for s_lbl, s_time in min_sess_assign[i]:
+                t_key = normalize_time_key(s_time)
+                slot_panel_counts[(s_lbl, t_key)] += 1
+                if s_lbl == "Session 1":
+                    s1_min_panels += 1
+                else:
+                    s2_min_panels += 1
+
+        min_panels_date = len(b_indices)
+        min_externals_date = max(s1_min_panels, s2_min_panels, math.ceil(min_panels_date / 2))
+        rec_panels_date = max(min_panels_date, math.ceil(date_students / 15))
+        rec_externals_date = math.ceil(rec_panels_date / 2)
+
+        total_min_externals_sum += min_externals_date
+        total_rec_externals_sum += rec_externals_date
+
+        day_lines = [
+            f"DAY {day_idx} ({disp_date})  —  Total Students: {date_students} | Groups: {min_panels_date} (PG: {pg_buckets}, UG: {ug_buckets})"
+        ]
+
+        if ext_by_date is not None:
+            ext_recs = ext_by_date.get(d_key, [])
+            avail_exts = len(ext_recs)
+            both_sess_exts = sum(1 for r in ext_recs if r["s1_key"] and r["s2_key"])
+            s1_only_exts = sum(1 for r in ext_recs if r["s1_key"] and not r["s2_key"])
+            s2_only_exts = sum(1 for r in ext_recs if not r["s1_key"] and r["s2_key"])
+            max_slot_capacity = both_sess_exts * 2 + s1_only_exts + s2_only_exts
+
+            avail_s1_by_time: dict[str, int] = defaultdict(int)
+            avail_s2_by_time: dict[str, int] = defaultdict(int)
+            for rec in ext_recs:
+                if rec["s1_key"]:
+                    avail_s1_by_time[rec["s1_key"]] += 1
+                if rec["s2_key"]:
+                    avail_s2_by_time[rec["s2_key"]] += 1
+
+            max_slot_short = 0
+            for (s_lbl, t_key), req_cnt in slot_panel_counts.items():
+                avail_cnt = avail_s1_by_time[t_key] if s_lbl == "Session 1" else avail_s2_by_time[t_key]
+                max_slot_short = max(max_slot_short, max(0, req_cnt - avail_cnt))
+
+            count_short = max(0, min_externals_date - avail_exts)
+            day_shortage = max(count_short, max_slot_short)
+
+            total_avail_externals_sum += avail_exts
+            total_shortage_sum += day_shortage
+            if day_shortage > 0:
+                overall_feasible = False
+
+            day_panels_formed = sum(planned_counts[i] for i in b_indices)
+            total_panels_formed_sum += day_panels_formed
+            avg_stud_day = (date_students / day_panels_formed) if day_panels_formed else 0.0
+
+            if both_sess_exts == avail_exts and avail_exts > 0:
+                cap_note = f"{avail_exts} x 2 sessions = {max_slot_capacity} max panels"
+            else:
+                cap_note = f"{both_sess_exts} both-session + {s1_only_exts + s2_only_exts} single-session = {max_slot_capacity} max panels"
+
+            day_lines.append(f"  • Day {day_idx} Examiners Available : {avail_exts} ({cap_note})")
+            day_lines.append(f"  • Day {day_idx} Examiners Needed    : {min_externals_date} Minimum (Recommended: {rec_externals_date}) | Shortage: {day_shortage}")
+            day_lines.append(f"  • Day {day_idx} Panels Formed       : {day_panels_formed} panels | Avg Students/Panel: {avg_stud_day:.1f}")
+
+            s1_panels_formed = 0
+            s2_panels_formed = 0
+            s1_students_total = 0
+            s2_students_total = 0
+            prog_lines: list[str] = []
+
+            for i in b_indices:
+                bm = bucket_meta[i]
+                p_tot = planned_counts[i]
+                sz = bm["size"]
+                sess_list = planned_sess_assign[i]
+                p_s1 = sum(1 for sl, _ in sess_list if sl == "Session 1")
+                p_s2 = sum(1 for sl, _ in sess_list if sl != "Session 1")
+
+                base_q, rem_q = divmod(sz, p_tot)
+                panel_sizes = [base_q + (1 if k < rem_q else 0) for k in range(p_tot)]
+                st_s1 = sum(panel_sizes[:p_s1])
+                st_s2 = sum(panel_sizes[p_s1:])
+
+                s1_panels_formed += p_s1
+                s2_panels_formed += p_s2
+                s1_students_total += st_s1
+                s2_students_total += st_s2
+
+                short_t = "Off-Campus" if bm["proj_type"] == "Off-Campus Internship" else "In-House"
+                avg_p = sz / p_tot
+                prog_lines.append(
+                    f"      - {bm['prog_name']} [{short_t}]: {sz} stud | "
+                    f"S1: {p_s1} panel(s) ({st_s1} stud) | "
+                    f"S2: {p_s2} panel(s) ({st_s2} stud) | "
+                    f"Total: {p_tot} panel(s) ({avg_p:.1f} stud/panel)"
+                )
+
+            s1_avg = (s1_students_total / s1_panels_formed) if s1_panels_formed else 0.0
+            s2_avg = (s2_students_total / s2_panels_formed) if s2_panels_formed else 0.0
+            day_lines.append(
+                f"  • Session 1 Formed          : {s1_panels_formed} panel(s) | {s1_students_total} students ({s1_avg:.1f} stud/panel)"
+            )
+            day_lines.append(
+                f"  • Session 2 Formed          : {s2_panels_formed} panel(s) | {s2_students_total} students ({s2_avg:.1f} stud/panel)"
+            )
+            day_lines.append(f"  • Programme-Wise Breakdown (Day {day_idx}):")
+            day_lines.extend(prog_lines)
+        else:
+            day_lines.append(f"  • Day {day_idx} Examiners Available : N/A (Select File 2 to see exact panels formed)")
+            day_lines.append(f"  • Day {day_idx} Examiners Needed    : {min_externals_date} Minimum (Recommended: {rec_externals_date})")
+            day_lines.append(f"  • Programme-Wise Students (Day {day_idx}):")
+            for i in b_indices:
+                bm = bucket_meta[i]
+                short_t = "Off-Campus" if bm["proj_type"] == "Off-Campus Internship" else "In-House"
+                day_lines.append(f"      - {bm['prog_name']} [{short_t}]: {bm['size']} students")
+
+        day_blocks.append("\n".join(day_lines))
+
+    days_label = (
+        "SINGLE DAY"
+        if len(sorted_d_keys) == 1
+        else ("BOTH DAYS" if len(sorted_d_keys) == 2 else f"ALL {len(sorted_d_keys)} DAYS")
+    )
+
+    header_lines = [
+        "PRE-ALLOCATION EXTERNAL EXAMINER & PANEL SUMMARY",
+        f"Total Students: {len(df_work)}  |  Groups: {len(bucket_meta)}  |  Days: {len(sorted_d_keys)}",
+        "=" * 74,
+        f"TOTAL EXTERNAL EXAMINERS ({days_label}):",
+    ]
+
+    if ext_by_date is not None:
+        overall_avg = (len(df_work) / total_panels_formed_sum) if total_panels_formed_sum else 0.0
+        header_lines.append(f"  • Total Available : {total_avail_externals_sum} examiner-days ({total_panels_formed_sum} panels formed | Avg: {overall_avg:.1f} stud/panel)")
+        header_lines.append(f"  • Total Needed    : {total_min_externals_sum} Minimum (Recommended: {total_rec_externals_sum})")
+        header_lines.append(f"  • Total Shortage  : {total_shortage_sum}")
+    else:
+        header_lines.append("  • Total Available : N/A (File 2 not selected)")
+        header_lines.append(f"  • Total Needed    : {total_min_externals_sum} Minimum (Recommended: {total_rec_externals_sum})")
+        header_lines.append("  • Total Shortage  : N/A")
+
+    if internals_cnt is not None:
+        min_internals_needed = len(bucket_meta)
+        int_short = max(0, min_internals_needed - internals_cnt)
+        if int_short > 0:
+            overall_feasible = False
+        header_lines.append("")
+        header_lines.append(
+            f"INTERNAL EXAMINERS (ALL DAYS): Available = {internals_cnt} | Minimum Needed = {min_internals_needed} | Shortage = {int_short}"
         )
+
+    header_lines.append("=" * 74)
+    header_lines.append("")
+
+    footer_lines = [
+        "",
+        "=" * 74,
+        "Rule: 1 External Examiner handles max 2 sessions/day (Session 1 + Session 2).",
+    ]
+
+    full_msg = "\n".join(header_lines) + "\n\n".join(day_blocks) + "\n".join(footer_lines)
+    return full_msg, overall_feasible, total_min_externals_sum
+
+
+def _assign_externals_balanced_for_date(
+    date_panels: list[dict],
+    ext_records: list[dict],
+    cumulative_ext_students: dict[str, int],
+) -> tuple[list[tuple[dict, str]] | None, bool]:
+    if not date_panels:
+        return [], False
+
+    num_panels = len(date_panels)
+    num_exts = len(ext_records)
+
+    panel_times = [normalize_time_key(p["exam_time"]) for p in date_panels]
+    panel_levels = [get_programme_level(p["programme"]) for p in date_panels]
+    panel_sizes = [len(p["projects"]) for p in date_panels]
+    panel_guides = [
+        {normalize_name(proj.get("guide_name", "")) for proj in p["projects"] if proj.get("guide_name", "")}
+        for p in date_panels
+    ]
+
+    slot_options: list[list[tuple[int, str]]] = []
+    for p_idx in range(num_panels):
+        t_key = panel_times[p_idx]
+        guides = panel_guides[p_idx]
+        opts = []
+        for e_idx, rec in enumerate(ext_records):
+            if rec["ext_norm"] in guides:
+                continue
+            if rec["s1_key"] and rec["s1_key"] == t_key:
+                opts.append((e_idx, "s1"))
+            if rec["s2_key"] and rec["s2_key"] == t_key:
+                opts.append((e_idx, "s2"))
+        if not opts:
+            return None, False
+        slot_options.append(opts)
+
+    order = sorted(range(num_panels), key=lambda i: (len(slot_options[i]), -panel_sizes[i], i))
+
+    base_loads = [cumulative_ext_students.get(rec["ext_norm"], 0) for rec in ext_records]
+    total_students_all_exts = sum(base_loads) + sum(panel_sizes)
+    ideal_avg = total_students_all_exts / max(1, num_exts)
+
+    def score_assignment(ext_loads: list[int], same_level_penalties: int):
+        spread = max(ext_loads) - min(ext_loads)
+        sq_dev = sum((ld - ideal_avg) ** 2 for ld in ext_loads)
+        return (same_level_penalties, spread, round(sq_dev, 4))
+
+    best_score = None
+    best_choice: list[tuple[dict, str] | None] = [None] * num_panels
+
+    used_sessions: set[tuple[int, str]] = set()
+    ext_levels: list[list[str]] = [[] for _ in range(num_exts)]
+    ext_loads = list(base_loads)
+    current_choice: list[tuple[dict, str] | None] = [None] * num_panels
+    nodes_visited = 0
+    MAX_NODES = 60000
+
+    def backtrack(pos: int, current_same_lvl: int):
+        nonlocal best_score, best_choice, nodes_visited
+        if nodes_visited >= MAX_NODES:
+            return
+        nodes_visited += 1
+
+        if best_score is not None and current_same_lvl > best_score[0]:
+            return
+
+        if pos == num_panels:
+            sc = score_assignment(ext_loads, current_same_lvl)
+            if best_score is None or sc < best_score:
+                best_score = sc
+                best_choice = list(current_choice)
+            return
+
+        p_idx = order[pos]
+        lvl = panel_levels[p_idx]
+        sz = panel_sizes[p_idx]
+
+        ordered_opts = sorted(
+            slot_options[p_idx],
+            key=lambda opt: (
+                1 if lvl in ext_levels[opt[0]] else 0,
+                ext_loads[opt[0]],
+                opt[0],
+                opt[1],
+            ),
+        )
+
+        for e_idx, sess_tag in ordered_opts:
+            if (e_idx, sess_tag) in used_sessions:
+                continue
+
+            added_same = 1 if lvl in ext_levels[e_idx] else 0
+            if best_score is not None and (current_same_lvl + added_same) > best_score[0]:
+                continue
+
+            used_sessions.add((e_idx, sess_tag))
+            ext_levels[e_idx].append(lvl)
+            ext_loads[e_idx] += sz
+            sess_label = "Session 1" if sess_tag == "s1" else "Session 2"
+            current_choice[p_idx] = (ext_records[e_idx], sess_label)
+
+            backtrack(pos + 1, current_same_lvl + added_same)
+
+            used_sessions.remove((e_idx, sess_tag))
+            ext_levels[e_idx].pop()
+            ext_loads[e_idx] -= sz
+            current_choice[p_idx] = None
+
+    backtrack(0, 0)
+
+    if best_score is None:
+        return None, False
+
+    used_fallback = best_score[0] > 0
+    return best_choice, used_fallback  # type: ignore
+
+
+def _rebalance_bucket_panels(prog_panels: list[dict]) -> None:
+    if len(prog_panels) <= 1:
+        return
+
+    def panel_has_guide(panel: dict, guide_norm: str) -> bool:
+        if not guide_norm:
+            return False
+        ie_set = set(filter(None, panel["ie_norm"].split(" & ")))
+        pi_set = set(filter(None, panel["pi_norm"].split(" & ")))
+        return guide_norm in ie_set or guide_norm in pi_set
+
+    while True:
+        prog_panels.sort(key=lambda p: (len(p["projects"]), p["base_panel_no"]))
+        least = prog_panels[0]
+        most = prog_panels[-1]
+        if len(most["projects"]) - len(least["projects"]) <= 1:
+            break
+
+        moved = False
+        for target in prog_panels[:-1]:
+            if len(most["projects"]) - len(target["projects"]) <= 1:
+                continue
+            for proj_idx in range(len(most["projects"]) - 1, -1, -1):
+                proj = most["projects"][proj_idx]
+                g_norm = normalize_name(proj.get("guide_name", ""))
+                if not panel_has_guide(target, g_norm):
+                    target["projects"].append(most["projects"].pop(proj_idx))
+                    moved = True
+                    break
+            if moved:
+                break
+
+        if not moved:
+            break
+
+
+def assign_fat_projects_and_panels(
+    df_sub: pd.DataFrame,
+    df_ext: pd.DataFrame,
+    df_int: pd.DataFrame,
+    prog_schedule_map: dict[tuple[str, str], dict],
+) -> tuple[list[dict], int, list[str], dict[str, str]]:
+    """
+    Build FAT panels using File 2 (2-sheet Faculty Excel) and File 5 (Programme, Review Date, Session 1, Session 2).
+    Also returns combined faculty_erp_map (Internal + External ERP IDs).
+    """
+    ext_by_date = _parse_fat_external_sheet(df_ext)
+    internals, faculty_erp_map = _parse_fat_internal_sheet(df_int)
+
+    for recs in ext_by_date.values():
+        for rec in recs:
+            if rec.get("ext_erp_id") and rec["ext_norm"] not in faculty_erp_map:
+                faculty_erp_map[rec["ext_norm"]] = rec["ext_erp_id"]
+
+    total_ext_unique = len({rec["ext_norm"] for recs in ext_by_date.values() for rec in recs})
+    total_faculty = total_ext_unique + len(internals)
+
+    reg_col = find_col(df_sub.columns, ["registernumber", "regno", "register", "roll"])
+    name_col = find_col(df_sub.columns, ["studentname", "name"])
+    prog_col = find_col(df_sub.columns, ["programme", "program", "branch"])
+    type_col = find_col(df_sub.columns, ["projecttype", "category", "type"])
+    title_col = find_col(df_sub.columns, ["projecttitle", "papertitle", "title"])
+    domain_col = find_col(df_sub.columns, ["domain", "area"])
+    guide_col = find_col(df_sub.columns, ["guidename", "gudiename", "guide", "supervisor"])
+    guide_erp_col = find_col(df_sub.columns, ["guideerpid", "erpid", "erp"])
+    link_col = find_col(df_sub.columns, ["abstractlink", "link", "url"])
+
+    df_sub = df_sub.copy()
+    if reg_col:
+        df_sub = df_sub[df_sub[reg_col].notna() & (df_sub[reg_col].astype(str).str.strip() != "")].reset_index(drop=True)
+
+    df_sub["Norm_Guide"] = df_sub[guide_col].apply(normalize_name) if guide_col else ""
+    df_sub["_Prog"] = df_sub[prog_col].fillna("General").astype(str).str.strip() if prog_col else "General"
+    df_sub["_ProjType"] = df_sub[type_col].apply(normalize_project_type) if type_col else "In-House"
+
+    type_order = {"In-House": 0, "Off-Campus Internship": 1}
+    prog_order = {p: idx for idx, p in enumerate(dict.fromkeys(df_sub["_Prog"]))}
+    df_sub["_p_ord"] = df_sub["_Prog"].map(prog_order)
+    df_sub["_t_ord"] = df_sub["_ProjType"].map(type_order).fillna(2)
+    df_sub = df_sub.sort_values(by=["_p_ord", "_t_ord"], kind="mergesort").reset_index(drop=True)
+
+    bucket_groups = list(df_sub.groupby(["_Prog", "_ProjType"], sort=False))
+    num_buckets = len(bucket_groups)
+
+    if len(internals) < num_buckets:
+        raise ValueError(
+            f"FAT requires at least {num_buckets} Internal Examiners (1 per Programme/Project-Type group, "
+            f"used in only 1 session across all days), but only {len(internals)} exist in File 2 'Internal Examiner' sheet."
+        )
+
+    bucket_meta = []
+    buckets_by_date: dict[str, list[int]] = defaultdict(list)
+
+    for b_idx, ((prog_name, proj_type), g_df) in enumerate(bucket_groups):
+        p_key = normalize_prog_key(prog_name)
+        t_key = normalize_type_key(proj_type)
+        sched_entry = prog_schedule_map.get((p_key, t_key)) or prog_schedule_map.get((p_key, "*"))
+        if not sched_entry:
+            raise ValueError(
+                f"Missing FAT schedule in File 5 for Programme '{prog_name}' ({proj_type})."
+            )
+        rev_date = sched_entry["date"]
+        sessions = sched_entry["sessions"]
+        d_key = normalize_date_key(rev_date)
+        lvl = get_programme_level(prog_name)
+        bucket_meta.append({
+            "b_idx": b_idx,
+            "prog_name": prog_name,
+            "prog_key": p_key,
+            "proj_type": proj_type,
+            "level": lvl,
+            "rev_date": rev_date,
+            "date_key": d_key,
+            "sessions": sessions,
+            "size": len(g_df),
+            "g_df": g_df,
+        })
+        buckets_by_date[d_key].append(b_idx)
+
+    counts = [1] * num_buckets
+
+    def check_date_slots_fit(d_key: str, trial_counts: list[int]) -> bool:
+        ext_recs = ext_by_date.get(d_key, [])
+        if not ext_recs:
+            return False
+        sess_assignments = _compute_bucket_session_assignments(bucket_meta, trial_counts)
+        slots = []
+        for b_idx in buckets_by_date[d_key]:
+            bm = bucket_meta[b_idx]
+            for _, s_time in sess_assignments[b_idx]:
+                slots.append((normalize_time_key(s_time), bm["level"]))
+        return _can_fit_slots_on_date(slots, ext_recs)
+
+    for d_key, b_indices in buckets_by_date.items():
+        if not check_date_slots_fit(d_key, counts):
+            sample_date = bucket_meta[b_indices[0]]["rev_date"]
+            details = ", ".join(
+                f"{bucket_meta[i]['prog_name']} [{bucket_meta[i]['level']}] ({' & '.join(t for _, t in bucket_meta[i]['sessions'])})"
+                for i in b_indices
+            )
+            raise ValueError(
+                f"Insufficient External Examiner session slots on {sample_date} for: {details}.\n"
+                "Verify that External Examiners in File 2 have matching Date and Session 1 / Session 2 times from File 5."
+            )
+
+    two_session_buckets = [
+        i for i in range(num_buckets)
+        if len(bucket_meta[i]["sessions"]) == 2 and bucket_meta[i]["size"] >= 2
+    ]
+    two_session_buckets.sort(key=lambda i: (-bucket_meta[i]["size"], i))
+    for b_idx in two_session_buckets:
+        if sum(counts) >= len(internals):
+            break
+        trial = list(counts)
+        trial[b_idx] = 2
+        d_key = bucket_meta[b_idx]["date_key"]
+        if check_date_slots_fit(d_key, trial):
+            counts = trial
+
+    while sum(counts) < len(internals):
+        splittable = [i for i in range(num_buckets) if counts[i] < bucket_meta[i]["size"]]
+        if not splittable:
+            break
+
+        splittable.sort(
+            key=lambda i: (
+                bucket_meta[i]["size"] / counts[i],
+                math.ceil(bucket_meta[i]["size"] / counts[i]),
+                bucket_meta[i]["size"],
+                -i,
+            ),
+            reverse=True,
+        )
+
+        expanded = False
+        for candidate_idx in splittable:
+            trial = list(counts)
+            trial[candidate_idx] += 1
+            d_key = bucket_meta[candidate_idx]["date_key"]
+            if check_date_slots_fit(d_key, trial):
+                counts = trial
+                expanded = True
+                break
+
+        if not expanded:
+            break
+
+    final_sess_assignments = _compute_bucket_session_assignments(bucket_meta, counts)
+    all_scheduled_panels: list[dict] = []
+    panel_seq = 1
+
+    for bm in bucket_meta:
+        b_idx = bm["b_idx"]
+        prog_name = bm["prog_name"]
+        proj_type = bm["proj_type"]
+        rev_date = bm["rev_date"]
+        g_df = bm["g_df"].copy()
+        num_p = counts[b_idx]
+        panel_sessions = final_sess_assignments[b_idx]
+
+        prog_panels = []
+        for p_local_idx in range(num_p):
+            sess_label, sess_time = panel_sessions[p_local_idx]
+            prog_panels.append({
+                "panel_no": 0,
+                "base_panel_no": panel_seq,
+                "venue": "TBD",
+                "ie_name": "",
+                "ie_norm": "",
+                "ie_erp_id": "",
+                "pi_name": "",
+                "pi_norm": "",
+                "pi_erp_id": "",
+                "programme": prog_name,
+                "project_type": proj_type,
+                "exam_date": rev_date,
+                "exam_time": sess_time,
+                "session_name": sess_label,
+                "projects": [],
+            })
+            panel_seq += 1
+
+        sort_cols = [c for c in [guide_col, reg_col] if c]
+        if sort_cols:
+            g_df = g_df.sort_values(by=sort_cols).reset_index(drop=True)
+
+        if guide_col:
+            guide_counts = g_df["Norm_Guide"].value_counts()
+            g_df["_g_freq"] = g_df["Norm_Guide"].map(guide_counts).fillna(0)
+            g_df = g_df.sort_values(
+                by=["_g_freq", guide_col, reg_col] if reg_col else ["_g_freq", guide_col],
+                ascending=[False] + [True] * (2 if reg_col else 1),
+            ).reset_index(drop=True)
+
+        for idx, row in g_df.iterrows():
+            chosen = min(prog_panels, key=lambda p: (len(p["projects"]), p["base_panel_no"]))
+
+            raw_guide = str(row[guide_col]).strip().upper() if guide_col and pd.notna(row[guide_col]) else ""
+            raw_erp = (
+                clean_mobile(row[guide_erp_col])
+                if guide_erp_col and pd.notna(row[guide_erp_col])
+                else ""
+            )
+            if not raw_erp and row["Norm_Guide"]:
+                raw_erp = faculty_erp_map.get(row["Norm_Guide"], "")
+
+            guide_display = (
+                f"{raw_guide} ({raw_erp})"
+                if (raw_guide and raw_erp and f"({raw_erp})" not in raw_guide)
+                else raw_guide
+            )
+
+            chosen["projects"].append({
+                "programme": prog_name,
+                "reg_no": str(row[reg_col]).strip() if reg_col and pd.notna(row[reg_col]) else f"STU{idx+1:04d}",
+                "student_name": str(row[name_col]).strip().upper() if name_col and pd.notna(row[name_col]) else "",
+                "project_type": proj_type,
+                "project_title": str(row[title_col]).strip() if title_col and pd.notna(row[title_col]) else "",
+                "domain": str(row[domain_col]).strip() if domain_col and pd.notna(row[domain_col]) else "",
+                "guide_name": guide_display,
+                "guide_erp_id": raw_erp,
+                "abstract_link": str(row[link_col]).strip() if link_col and pd.notna(row[link_col]) else "",
+            })
+
+        _rebalance_bucket_panels(prog_panels)
+        for p in prog_panels:
+            p["projects"].sort(key=lambda item: item["reg_no"])
+
+        active_panels = [p for p in prog_panels if len(p["projects"]) > 0]
+        active_panels.sort(key=lambda p: (time_sort_key(p["exam_time"]), p["base_panel_no"]))
+        all_scheduled_panels.extend(active_panels)
+
+    panels_by_date: dict[str, list[dict]] = defaultdict(list)
+    for panel in all_scheduled_panels:
+        panels_by_date[normalize_date_key(panel["exam_date"])].append(panel)
+
+    sorted_date_keys = sorted(
+        panels_by_date.keys(),
+        key=lambda dk: date_sort_key(panels_by_date[dk][0]["exam_date"]),
+    )
+
+    cumulative_ext_students: dict[str, int] = defaultdict(int)
+    fallback_notes: list[str] = []
+
+    for d_key in sorted_date_keys:
+        d_panels = panels_by_date[d_key]
+        matched, used_fallback = _assign_externals_balanced_for_date(
+            d_panels,
+            ext_by_date[d_key],
+            cumulative_ext_students,
+        )
+        if matched is None:
+            raise ValueError(
+                f"Failed to assign External Examiners without guide conflicts on date {d_panels[0]['exam_date']}."
+            )
+        if used_fallback:
+            fallback_notes.append(
+                f"Date {d_panels[0]['exam_date']}: Worst-case fallback applied (allowed both sessions as UG or both PG for an External Examiner)."
+            )
+        for panel, (ext_rec, ext_sess_label) in zip(d_panels, matched):
+            panel["ie_name"] = ext_rec["ext_name"]
+            panel["ie_norm"] = ext_rec["ext_norm"]
+            panel["ie_erp_id"] = ext_rec.get("ext_erp_id", "")
+            if not panel["session_name"]:
+                panel["session_name"] = ext_sess_label
+            cumulative_ext_students[ext_rec["ext_norm"]] += len(panel["projects"])
+
+    all_scheduled_panels.sort(key=lambda p: (date_sort_key(p["exam_date"]), time_sort_key(p["exam_time"]), p["base_panel_no"]))
+    rank_order_indices = sorted(
+        range(len(all_scheduled_panels)),
+        key=lambda i: (-len(all_scheduled_panels[i]["projects"]), i),
+    )
+
+    used_internal_norms: set[str] = set()
+    panel_guides_list = [
+        {normalize_name(proj.get("guide_name", "")) for proj in p["projects"] if proj.get("guide_name", "")}
+        for p in all_scheduled_panels
+    ]
+
+    for p_idx in rank_order_indices:
+        panel = all_scheduled_panels[p_idx]
+        p_guides = panel_guides_list[p_idx]
+
+        chosen_int = next(
+            (
+                item
+                for item in internals
+                if item["pi_norm"] not in used_internal_norms
+                and item["pi_norm"] not in p_guides
+                and item["pi_norm"] not in panel["ie_norm"].split(" & ")
+            ),
+            None,
+        )
+
+        if chosen_int is None:
+            for candidate in internals:
+                if candidate["pi_norm"] in used_internal_norms:
+                    continue
+                if candidate["pi_norm"] in p_guides or candidate["pi_norm"] in panel["ie_norm"].split(" & "):
+                    for prev_idx, prev_panel in enumerate(all_scheduled_panels):
+                        if not prev_panel["pi_norm"]:
+                            continue
+                        prev_guides = panel_guides_list[prev_idx]
+                        if (
+                            candidate["pi_norm"] not in prev_guides
+                            and candidate["pi_norm"] not in prev_panel["ie_norm"].split(" & ")
+                            and prev_panel["pi_norm"] not in p_guides
+                            and prev_panel["pi_norm"] not in panel["ie_norm"].split(" & ")
+                        ):
+                            panel["pi_name"] = prev_panel["pi_name"]
+                            panel["pi_norm"] = prev_panel["pi_norm"]
+                            panel["pi_erp_id"] = prev_panel.get("pi_erp_id", "")
+                            prev_panel["pi_name"] = candidate["pi_name"]
+                            prev_panel["pi_norm"] = candidate["pi_norm"]
+                            prev_panel["pi_erp_id"] = candidate.get("pi_erp_id", "")
+                            used_internal_norms.add(candidate["pi_norm"])
+                            chosen_int = candidate
+                            break
+                if chosen_int is not None:
+                    break
+
+        if chosen_int is None:
+            raise ValueError(
+                f"Unable to assign a conflict-free Internal Examiner to {panel['programme']} - {panel['project_type']} "
+                f"on {panel['exam_date']}. Add more Internal Examiners to File 2 Sheet 2."
+            )
+
+        if not panel["pi_norm"]:
+            used_internal_norms.add(chosen_int["pi_norm"])
+            panel["pi_name"] = chosen_int["pi_name"]
+            panel["pi_norm"] = chosen_int["pi_norm"]
+            panel["pi_erp_id"] = chosen_int.get("pi_erp_id", "")
+
+    for idx, panel in enumerate(all_scheduled_panels, start=1):
+        panel["panel_no"] = idx
+
+    return all_scheduled_panels, total_faculty, fallback_notes, faculty_erp_map
+
+
+def assign_rooms_by_date_slot(panels: list[dict], rooms: list[str]) -> None:
+    if not rooms:
+        raise ValueError("Room List is empty. Add at least one valid room.")
+    slot_groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for panel in panels:
+        slot_groups[normalize_slot_key(panel["exam_date"], panel["exam_time"])].append(panel)
+    for slot_panels in slot_groups.values():
+        slot_panels.sort(key=lambda item: item["panel_no"])
+        if len(slot_panels) > len(rooms):
+            sample = slot_panels[0]
+            raise ValueError(
+                f"Room shortage on {sample['exam_date']} at {sample['exam_time']}: "
+                f"{len(slot_panels)} panels require separate rooms, but only {len(rooms)} rooms are available."
+            )
+        for idx, panel in enumerate(slot_panels):
+            panel["venue"] = rooms[idx]
+
+
+def detect_fat_conflicts(panels: list[dict]) -> list[str]:
+    issues = []
+    faculty_slots = defaultdict(list)
+    room_slots = defaultdict(list)
+    ext_day_entries = defaultdict(list)
+    internal_global_panels = defaultdict(list)
+
+    for panel in panels:
+        slot = normalize_slot_key(panel.get("exam_date", ""), panel.get("exam_time", ""))
+        date_key = slot[0]
+        level = get_programme_level(panel.get("programme", ""))
+        ie = panel.get("ie_norm", "").strip()
+        pi = panel.get("pi_norm", "").strip()
+
+        if ie and pi:
+            ie_names = set(filter(None, ie.split(" & ")))
+            pi_names = set(filter(None, pi.split(" & ")))
+            if ie_names & pi_names:
+                issues.append(f"Panel {panel['panel_no']}: External Examiner and Panel In-charge overlap.")
+            assigned_names = ie_names | pi_names
+            for project in panel.get("projects", []):
+                guide = normalize_name(project.get("guide_name", ""))
+                if guide and guide in assigned_names:
+                    issues.append(
+                        f"Panel {panel['panel_no']}: Guide '{guide}' is assigned to their own project ({project.get('reg_no', '')})."
+                    )
+
+        for person in filter(None, ie.split(" & ")):
+            faculty_slots[(slot, person)].append((panel["panel_no"], "External Examiner"))
+            ext_day_entries[(date_key, person)].append((panel["panel_no"], level))
+
+        for person in filter(None, pi.split(" & ")):
+            faculty_slots[(slot, person)].append((panel["panel_no"], "Panel In-charge"))
+            internal_global_panels[person].append(panel["panel_no"])
+
+        venue = str(panel.get("venue", "")).strip()
+        if venue and venue.upper() != "TBD":
+            room_slots[(slot, venue.casefold())].append(panel["panel_no"])
+
+    for (slot, person), assignments in faculty_slots.items():
+        panel_ids = sorted({a[0] for a in assignments})
+        if len(panel_ids) > 1:
+            issues.append(f"Faculty '{person}' is assigned to multiple panels in the same slot: {panel_ids}.")
+
+    for (slot, room), panel_ids in room_slots.items():
+        if len(panel_ids) > 1:
+            issues.append(f"Room '{room}' is double-booked in the same slot by panels {panel_ids}.")
+
+    for (date_key, person), entries in ext_day_entries.items():
+        if len(entries) > 2:
+            issues.append(f"External Examiner '{person}' has {len(entries)} sessions on {date_key} (max 2).")
+
+    for person, p_ids in internal_global_panels.items():
+        if len(p_ids) > 1:
+            issues.append(
+                f"Internal Examiner '{person}' is used in {len(p_ids)} sessions ({p_ids}); "
+                "must be used in only 1 session across all days."
+            )
+
+    return issues
+
+
+def build_examiner_summary_df(
+    panels: list[dict],
+    role: str = "internal",
+    erp_map: dict[str, str] | None = None,
+) -> pd.DataFrame:
+    """
+    Build Examiner Summary table with columns:
+    S.NO, ERP ID, NAME, PANEL COUNT, PANEL NUMBER, TOTAL STUDENTS
+    for either 'internal' (Panel In-charge) or 'external' (External Examiner),
+    sorted naturally by examiner NAME (e.g. EXTERNAL 1, EXTERNAL 2, ..., EXTERNAL 10).
+    """
+    erp_map = erp_map or {}
+    if role == "external":
+        raw_field, norm_field, erp_field = "ie_name", "ie_norm", "ie_erp_id"
     else:
-        students_df["Panel_No"] = students_df["Panel_No"].apply(norm_panel)
+        raw_field, norm_field, erp_field = "pi_name", "pi_norm", "pi_erp_id"
 
-    return panels_df, students_df
+    data_map: dict[str, dict] = {}
+    for panel in panels:
+        p_no = int(panel["panel_no"])
+        stud_cnt = len(panel.get("projects", []))
+        raw_parts = [x.strip() for x in str(panel.get(raw_field, "")).split(" & ") if x.strip()]
+        norm_parts = [x.strip() for x in str(panel.get(norm_field, "")).split(" & ") if x.strip()]
+        direct_erp = str(panel.get(erp_field, "")).strip()
 
+        for idx, n_name in enumerate(norm_parts):
+            if not n_name:
+                continue
+            raw_label = raw_parts[idx] if idx < len(raw_parts) else n_name
+            clean_name = re.sub(r"\([^)]*\)", "", raw_label).strip() or n_name
+            erp_id = direct_erp if (idx == 0 and direct_erp) else erp_map.get(n_name, "")
 
-def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: str) -> list[dict]:
-    """Parse one criteria sheet DataFrame into normalized criterion records."""
-    raw = raw.dropna(how="all").reset_index(drop=True)
-    if raw.empty:
-        return []
-    raw.columns = [clean_header_text(c) for c in raw.columns]
-    crit_col = raw.columns[0]
-    max_col = raw.columns[1] if len(raw.columns) > 1 else None
+            if n_name not in data_map:
+                data_map[n_name] = {
+                    "ERP ID": erp_id or erp_map.get(n_name, "") or "-",
+                    "NAME": clean_name,
+                    "panels": [],
+                    "TOTAL STUDENTS": 0,
+                }
+            elif data_map[n_name]["ERP ID"] == "-" and erp_id:
+                data_map[n_name]["ERP ID"] = erp_id
+
+            data_map[n_name]["panels"].append(p_no)
+            data_map[n_name]["TOTAL STUDENTS"] += stud_cnt
 
     rows = []
-    seq = 1
-    for _, r in raw.iterrows():
-        cname = clean_header_text(r[crit_col])
-        if not cname or cname.lower() in {"nan", "total", "grand total"}:
-            continue
-        try:
-            mval = float(r[max_col]) if max_col is not None and pd.notna(r[max_col]) else 10.0
-        except Exception:
-            mval = 10.0
-        if mval <= 0:
-            raise ValueError(f"Max_Marks must be > 0 for criterion '{cname}' in '{project_type}'.")
-        rows.append(
-            {
-                "Project_Type": project_type,
-                "Criterion_ID": f"{id_prefix}{seq}",
-                "Criterion_Name": cname,
-                "Max_Marks": mval,
-            }
-        )
-        seq += 1
-    return rows
+    for s_no, (_, info) in enumerate(
+        sorted(data_map.items(), key=lambda x: natural_sort_key(x[1]["NAME"])),
+        start=1,
+    ):
+        sorted_panels = sorted(set(info["panels"]))
+        rows.append({
+            "S.NO": s_no,
+            "ERP ID": info["ERP ID"],
+            "NAME": info["NAME"],
+            "PANEL COUNT": len(sorted_panels),
+            "PANEL NUMBER": ", ".join(f"P-{p}" for p in sorted_panels),
+            "TOTAL STUDENTS": info["TOTAL STUDENTS"],
+        })
+
+    return pd.DataFrame(
+        rows,
+        columns=["S.NO", "ERP ID", "NAME", "PANEL COUNT", "PANEL NUMBER", "TOTAL STUDENTS"],
+    )
 
 
-def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
-    name = uploaded_file.name.lower()
-    if name.endswith(".csv"):
-        raise ValueError(
-            "Please upload an Excel (.xlsx / .xls) Criteria file containing 'In-House', 'Off-Campus Internship', and 'Guide' sheets."
-        )
+def build_external_session_summary(panels: list[dict]) -> pd.DataFrame:
+    rows = []
+    for p in panels:
+        lvl = get_programme_level(p["programme"])
+        short_type = "Off-Campus" if p["project_type"] == "Off-Campus Internship" else "In-House"
+        sess_tag = p.get("session_name", "")
+        sess_time_disp = f"{sess_tag} ({p['exam_time']})" if sess_tag else p["exam_time"]
+        rows.append({
+            "Exam_Date": p["exam_date"],
+            "Exam_Time": p["exam_time"],
+            "Session_Name": sess_tag or "-",
+            "Session_Time": sess_time_disp,
+            "External_Examiner": p["ie_name"],
+            "Level": lvl,
+            "Panel_Programme": f"P-{p['panel_no']} ({p['programme']} - {short_type})",
+            "Students_Allotted": len(p.get("projects", [])),
+            "_d_sort": date_sort_key(p["exam_date"]),
+            "_t_sort": time_sort_key(p["exam_time"]),
+            "_e_sort": natural_sort_key(p["ie_name"]),
+            "_p_no": p["panel_no"],
+        })
 
-    xls = pd.ExcelFile(uploaded_file)
-    panel_sheets: dict[str, str] = {}
-    guide_sheets: dict[str, str] = {}
-    single_guide_sheet: str | None = None
+    rows.sort(key=lambda r: (r["_d_sort"], r["_t_sort"], r["_e_sort"], r["_p_no"]))
+    for r in rows:
+        r.pop("_d_sort", None)
+        r.pop("_t_sort", None)
+        r.pop("_e_sort", None)
+        r.pop("_p_no", None)
 
-    for sheet_name in xls.sheet_names:
-        norm = re.sub(r"[^a-z]", "", sheet_name.lower())
-        if norm in {"guide", "guiderubric", "guidecriteria", "guidemarks"}:
-            single_guide_sheet = sheet_name
-            continue
-
-        is_guide_sheet = norm.startswith("guide")
-        if any(k in norm for k in ("offcampus", "internship", "offsite")):
-            if is_guide_sheet:
-                guide_sheets[TYPE_OFFCAMPUS] = sheet_name
-            else:
-                panel_sheets[TYPE_OFFCAMPUS] = sheet_name
-        elif any(k in norm for k in ("inhouse", "internal")):
-            if is_guide_sheet:
-                guide_sheets[TYPE_INHOUSE] = sheet_name
-            else:
-                panel_sheets[TYPE_INHOUSE] = sheet_name
-
-    missing_sheets = [t for t in (TYPE_INHOUSE, TYPE_OFFCAMPUS) if t not in panel_sheets]
-    if missing_sheets:
-        raise ValueError(
-            f"Criteria Excel must contain sheets for both '{TYPE_INHOUSE}' and '{TYPE_OFFCAMPUS}'. "
-            f"Missing: {', '.join(missing_sheets)}. Found sheets: {', '.join(xls.sheet_names)}."
-        )
-
-    panel_rows = []
-    inhouse_df = pd.read_excel(xls, sheet_name=panel_sheets[TYPE_INHOUSE])
-    offcampus_df = pd.read_excel(xls, sheet_name=panel_sheets[TYPE_OFFCAMPUS])
-
-    panel_rows.extend(_parse_single_criteria_df(inhouse_df, TYPE_INHOUSE, "IH_C"))
-    panel_rows.extend(_parse_single_criteria_df(offcampus_df, TYPE_OFFCAMPUS, "OC_C"))
-
-    guide_rows = []
-    if single_guide_sheet is not None:
-        g_all_df = pd.read_excel(xls, sheet_name=single_guide_sheet)
-        g_rows = _parse_single_criteria_df(g_all_df, TYPE_ALL, "G_C")
-        if not g_rows:
-            raise ValueError(f"The '{single_guide_sheet}' tab in the Criteria Excel has no valid criterion rows.")
-        guide_rows.extend(g_rows)
-    else:
-        g_ih_sheet = guide_sheets.get(TYPE_INHOUSE, panel_sheets[TYPE_INHOUSE])
-        g_oc_sheet = guide_sheets.get(TYPE_OFFCAMPUS, panel_sheets[TYPE_OFFCAMPUS])
-        g_inhouse_df = pd.read_excel(xls, sheet_name=g_ih_sheet)
-        g_offcampus_df = pd.read_excel(xls, sheet_name=g_oc_sheet)
-
-        guide_rows.extend(_parse_single_criteria_df(g_inhouse_df, TYPE_INHOUSE, "GIH_C"))
-        guide_rows.extend(_parse_single_criteria_df(g_offcampus_df, TYPE_OFFCAMPUS, "GOC_C"))
-
-    cols = ["Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"]
-    return pd.DataFrame(panel_rows, columns=cols), pd.DataFrame(guide_rows, columns=cols)
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "Exam_Date",
+            "Exam_Time",
+            "Session_Name",
+            "Session_Time",
+            "External_Examiner",
+            "Level",
+            "Panel_Programme",
+            "Students_Allotted",
+        ],
+    )
 
 
-def build_criterion_col_label(row) -> str:
-    """Format criterion column header consistently with normalized whitespace."""
-    cname = clean_header_text(row["Criterion_Name"])
-    max_m = float(row["Max_Marks"])
-    return f"{cname} (Max {max_m})"
-
-
-def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.DataFrame:
-    """Filter criteria rows for a specific Project Type (with 'All' fallback for Guide_Criteria)."""
-    if criteria_df.empty:
-        return criteria_df
-    target_type = normalize_project_type(project_type)
-    df = criteria_df.copy()
-
-    if "Project_Type" not in df.columns or (df["Project_Type"].astype(str).str.strip() == "").all():
-        return df.copy()
-
-    matched = df[df["Project_Type"].apply(normalize_project_type) == target_type].copy()
-    if not matched.empty:
-        return matched
-
-    universal = df[df["Project_Type"].apply(normalize_project_type) == TYPE_ALL].copy()
-    if not universal.empty:
-        return universal
-
-    return df.copy()
-
-
-def build_marks_headers_for_type(criteria_df: pd.DataFrame, project_type: str, is_guide: bool = False) -> list[str]:
-    """Build exact column headers for Panel or Guide marks sheets."""
-    type_crit_cols = [
-        build_criterion_col_label(r)
-        for _, r in get_criteria_for_type(criteria_df, project_type).iterrows()
-    ]
-    if is_guide:
-        return [
-            "Guide_ERP",
-            "Guide_Name",
-            "Panel_No",
-            "Reg_No",
-            "Student_Name",
-            "Project_Type",
-            "Status",
-            *type_crit_cols,
-            "Total_Marks",
-            "Remarks",
-            "Updated_By",
-            "Updated_At",
-        ]
-    return [
-        "Panel_No",
-        "Reg_No",
-        "Student_Name",
-        "Project_Type",
-        "Status",
-        *type_crit_cols,
-        "Total_Marks",
-        "Remarks",
-        "Updated_By",
-        "Updated_At",
-    ]
-
-
-def get_prev_criterion_score(prev_row: dict, cname: str) -> float:
-    """Safely retrieve a saved criterion score even if header spacing differed slightly."""
-    if not prev_row:
-        return 0.0
-    raw = prev_row.get(cname, None)
-    if raw is None:
-        target_k = norm_col_key(cname)
-        for k, v in prev_row.items():
-            if norm_col_key(k) == target_k:
-                raw = v
-                break
-    try:
-        return float(raw) if raw not in (None, "", "AB") else 0.0
-    except Exception:
-        return 0.0
-
-
-def is_valid_saved_record(row_dict: dict, max_possible: float) -> bool:
-    """Verify whether a saved mark record is complete and valid (PRESENT with numeric total, or AB)."""
-    if not row_dict:
-        return False
-    status = str(row_dict.get("Status", "")).strip().upper()
-    remarks = str(row_dict.get("Remarks", "")).strip()
-    if not remarks:
-        return False
-    if status == "AB":
-        return str(row_dict.get("Total_Marks", "")).strip().upper() == "AB"
-    if status == "PRESENT":
-        try:
-            tot = float(row_dict.get("Total_Marks", ""))
-            return 0.0 <= tot <= (max_possible + 1e-6)
-        except Exception:
-            return False
-    return False
-
-
-def validate_and_compute_scores(
-    crit_records: list[dict], raw_scores: dict[str, float], is_absent: bool
-) -> tuple[dict, str | float, list[str]]:
-    """Independently enforce [0, Max_Marks] server-side and compute Total_Marks (or 'AB')."""
-    final_scores = {}
-    errors = []
-    if is_absent:
-        for crow in crit_records:
-            cname = build_criterion_col_label(crow)
-            final_scores[cname] = "AB"
-        return final_scores, "AB", []
-
-    computed_total = 0.0
-    for crow in crit_records:
-        cname = build_criterion_col_label(crow)
-        max_m = float(crow["Max_Marks"])
-        val_raw = raw_scores.get(cname)
-        try:
-            val = float(val_raw)
-        except Exception:
-            errors.append(f"{cname}: invalid numeric value")
-            continue
-        if pd.isna(val) or val < 0.0 or val > max_m:
-            errors.append(f"{cname}: must be between 0 and {max_m}")
+def build_external_total_balance_summary(panels: list[dict]) -> pd.DataFrame:
+    ext_map = defaultdict(lambda: {
+        "External_Examiner": "",
+        "Sessions": 0,
+        "UG_Sessions": 0,
+        "PG_Sessions": 0,
+        "Panels": [],
+        "Total_Students": 0,
+    })
+    for p in panels:
+        norm = p["ie_norm"]
+        lvl = get_programme_level(p["programme"])
+        item = ext_map[norm]
+        item["External_Examiner"] = p["ie_name"]
+        item["Sessions"] += 1
+        if lvl == "PG":
+            item["PG_Sessions"] += 1
         else:
-            val_rounded = round(val, 2)
-            final_scores[cname] = val_rounded
-            computed_total += val_rounded
+            item["UG_Sessions"] += 1
+        s_tag = p.get("session_name", "")
+        tag_str = f"{s_tag}-" if s_tag else ""
+        item["Panels"].append(f"P-{p['panel_no']} ({tag_str}{lvl}:{len(p['projects'])})")
+        item["Total_Students"] += len(p["projects"])
 
-    return final_scores, round(computed_total, 2), errors
-
-
-def verify_all_panel_students_saved(
-    panel_students: pd.DataFrame,
-    official_panel_no: str,
-    criteria_df: pd.DataFrame,
-    inhouse_headers: list[str],
-    offcampus_headers: list[str],
-) -> tuple[bool, list[str]]:
-    """Re-fetch live panel mark sheets and verify every assigned student has a valid saved entry."""
-    live_ih = _fetch_sheet_raw(SHEET_MARKS_INHOUSE, inhouse_headers)
-    live_oc = _fetch_sheet_raw(SHEET_MARKS_OFFCAMPUS, offcampus_headers)
-    missing = []
-    for _, stu in panel_students.iterrows():
-        reg_no = str(stu["Reg_No"]).strip().upper()
-        stu_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
-        target_df = live_oc if stu_type == TYPE_OFFCAMPUS else live_ih
-        stu_crit = get_criteria_for_type(criteria_df, stu_type)
-        max_possible = float(stu_crit["Max_Marks"].astype(float).sum()) if not stu_crit.empty else 0.0
-
-        matched = target_df[
-            (target_df["Reg_No"].astype(str).str.strip().str.upper() == reg_no)
-            & (target_df["Panel_No"].apply(norm_panel) == official_panel_no)
-        ]
-        if matched.empty or not is_valid_saved_record(matched.iloc[0].to_dict(), max_possible):
-            missing.append(reg_no)
-    return len(missing) == 0, missing
-
-
-def verify_all_guide_students_saved(
-    guide_students: pd.DataFrame,
-    guide_erp: str,
-    guide_criteria_df: pd.DataFrame,
-    g_inhouse_headers: list[str],
-    g_offcampus_headers: list[str],
-) -> tuple[bool, list[str]]:
-    """Re-fetch live guide mark sheets and verify every mapped student has a valid saved entry."""
-    live_ih = _fetch_sheet_raw(SHEET_GUIDE_MARKS_INHOUSE, g_inhouse_headers)
-    live_oc = _fetch_sheet_raw(SHEET_GUIDE_MARKS_OFFCAMPUS, g_offcampus_headers)
-    missing = []
-    target_erp = norm_erp(guide_erp)
-    for _, stu in guide_students.iterrows():
-        reg_no = str(stu["Reg_No"]).strip().upper()
-        stu_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
-        target_df = live_oc if stu_type == TYPE_OFFCAMPUS else live_ih
-        stu_crit = get_criteria_for_type(guide_criteria_df, stu_type)
-        max_possible = float(stu_crit["Max_Marks"].astype(float).sum()) if not stu_crit.empty else 0.0
-
-        matched = target_df[
-            (target_df["Reg_No"].astype(str).str.strip().str.upper() == reg_no)
-            & (target_df["Guide_ERP"].apply(norm_erp) == target_erp)
-        ]
-        if matched.empty or not is_valid_saved_record(matched.iloc[0].to_dict(), max_possible):
-            missing.append(reg_no)
-    return len(missing) == 0, missing
-
-
-def enrich_marks_for_export(
-    marks_df: pd.DataFrame, students_master: pd.DataFrame, guides_df: pd.DataFrame
-) -> pd.DataFrame:
-    """Attach complete Student + Guide mapping columns (Project_Title, Guide_ERP, Guide_Name, Guide_Email)."""
-    if marks_df.empty or students_master.empty or "Reg_No" not in marks_df.columns:
-        return marks_df.copy()
-
-    stu = students_master.copy()
-    stu["_reg_key"] = stu["Reg_No"].astype(str).str.strip().str.upper()
-    stu["Mapped_Guide_ERP"] = stu.apply(
-        lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
-        axis=1,
+    rows = []
+    for _, data in sorted(ext_map.items(), key=lambda kv: natural_sort_key(kv[1]["External_Examiner"])):
+        rows.append({
+            "External_Examiner": data["External_Examiner"],
+            "Sessions": data["Sessions"],
+            "UG_PG_Split": f"UG: {data['UG_Sessions']} | PG: {data['PG_Sessions']}",
+            "Session_Breakdown": ", ".join(data["Panels"]),
+            "Total_Students": data["Total_Students"],
+        })
+    return pd.DataFrame(
+        rows,
+        columns=["External_Examiner", "Sessions", "UG_PG_Split", "Session_Breakdown", "Total_Students"],
     )
-    stu["Mapped_Guide_Name"] = stu.get("Guide_Name", "")
-    stu["Mapped_Project_Title"] = stu.get("Project_Title", "")
 
-    if not guides_df.empty:
-        g_map = guides_df.copy()
-        g_map["_erp_key"] = g_map["Guide_ERP"].apply(norm_erp)
-        g_map = g_map.drop_duplicates(subset=["_erp_key"])
-        stu = pd.merge(
-            stu,
-            g_map[["_erp_key", "Guide_Email", "Guide_Name"]].rename(
-                columns={"Guide_Email": "Mapped_Guide_Email", "Guide_Name": "_Sheet_Guide_Name"}
-            ),
-            left_on="Mapped_Guide_ERP",
-            right_on="_erp_key",
-            how="left",
+
+def build_faculty_workload(panels: list[dict]) -> pd.DataFrame:
+    workload = defaultdict(lambda: {"External_Panels": 0, "Internal_Incharge_Panels": 0, "Students_Projects": 0, "Panel_Numbers": []})
+    for panel in panels:
+        for person in filter(None, panel.get("ie_norm", "").split(" & ")):
+            item = workload[person]
+            item["External_Panels"] += 1
+            item["Students_Projects"] += len(panel.get("projects", []))
+            item["Panel_Numbers"].append(panel["panel_no"])
+        for person in filter(None, panel.get("pi_norm", "").split(" & ")):
+            item = workload[person]
+            item["Internal_Incharge_Panels"] += 1
+            item["Students_Projects"] += len(panel.get("projects", []))
+            item["Panel_Numbers"].append(panel["panel_no"])
+    rows = []
+    for name, data in sorted(workload.items(), key=lambda kv: natural_sort_key(kv[0])):
+        rows.append({
+            "Faculty_Name": name,
+            **data,
+            "Total_Sessions": data["External_Panels"] + data["Internal_Incharge_Panels"],
+            "Panel_Numbers": ", ".join(map(str, sorted(set(data["Panel_Numbers"])))),
+        })
+    return pd.DataFrame(
+        rows,
+        columns=["Faculty_Name", "External_Panels", "Internal_Incharge_Panels", "Total_Sessions", "Students_Projects", "Panel_Numbers"],
+    )
+
+
+# =====================================================================
+# 4. PDF, WORD (.DOCX) & EXCEL EXPORTERS
+# =====================================================================
+
+class PanelSchedulePDF(FPDF):
+    def __init__(self, logo_img: Image.Image, semester: str, exam_title: str, subtitle_tag: str = "", *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.logo_img = logo_img
+        self.semester = semester
+        self.exam_title = exam_title
+        self.subtitle_tag = subtitle_tag
+
+        img_w, img_h = self.logo_img.size
+        self.logo_w = 68
+        self.logo_h = self.logo_w * (img_h / img_w)
+        self.header_bottom_y = 7 + self.logo_h + 3 + (23 if self.subtitle_tag else 18)
+
+    def header(self):
+        logo_y = 7
+        logo_x = (210 - self.logo_w) / 2
+        self.image(self.logo_img, x=logo_x, y=logo_y, w=self.logo_w)
+        self.set_y(logo_y + self.logo_h + 3)
+
+        self.set_font("Helvetica", "B", 10)
+        self.set_text_color(40, 40, 40)
+        self.cell(0, 5, "School of Computer Science Engineering and Information Systems (SCORE)", new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+        self.set_font("Helvetica", "", 9.5)
+        self.cell(0, 5, safe_str(self.semester), new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+        self.set_font("Helvetica", "B", 10)
+        self.cell(0, 5, safe_str(self.exam_title), new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+
+        if self.subtitle_tag:
+            self.set_font("Helvetica", "B", 9.5)
+            self.set_text_color(30, 58, 138)
+            self.cell(0, 5, safe_str(self.subtitle_tag), new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C")
+        self.ln(3)
+
+    def footer(self):
+        self.set_y(-12)
+        self.set_font("Helvetica", "I", 8)
+        self.set_text_color(110, 110, 110)
+        self.cell(0, 8, f"Page {self.page_no()}", align="C")
+
+
+def _pdf_draw_examiner_summary_table(pdf: PanelSchedulePDF, title: str, df: pd.DataFrame, banner_rgb: tuple, hdr_rgb: tuple):
+    pdf.ln(6)
+    if pdf.get_y() > 240:
+        pdf.add_page()
+
+    pdf.set_fill_color(*banner_rgb)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 9.0)
+    pdf.cell(190, 7.5, title, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
+    pdf.ln(1)
+
+    widths = [12, 24, 66, 22, 42, 24]
+    headers = ["S.NO", "ERP ID", "NAME", "PANEL COUNT", "PANEL NUMBER", "TOTAL STUDENTS"]
+    aligns = ["C", "C", "L", "C", "C", "C"]
+
+    pdf.set_fill_color(*hdr_rgb)
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "B", 7.3)
+    for w, h in zip(widths, headers):
+        pdf.cell(w, 7, h, border=1, align="C", fill=True)
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 7.6)
+    for idx, row in df.iterrows():
+        vals = [
+            str(row["S.NO"]),
+            safe_str(row["ERP ID"]),
+            safe_str(row["NAME"]),
+            str(row["PANEL COUNT"]),
+            safe_str(row["PANEL NUMBER"]),
+            str(row["TOTAL STUDENTS"]),
+        ]
+        max_lines = max(len(pdf.multi_cell(w - 2, 4.1, val, dry_run=True, output="LINES")) for w, val in zip(widths, vals))
+        row_h = max(6.5, max_lines * 4.1 + 2)
+        if pdf.get_y() + row_h > 275:
+            pdf.add_page()
+            pdf.set_fill_color(*hdr_rgb)
+            pdf.set_font("Helvetica", "B", 7.3)
+            for w, h in zip(widths, headers):
+                pdf.cell(w, 7, h, border=1, align="C", fill=True)
+            pdf.ln()
+            pdf.set_font("Helvetica", "", 7.6)
+
+        bg = (248, 250, 252) if idx % 2 == 1 else (255, 255, 255)
+        pdf.set_fill_color(*bg)
+        y_start = pdf.get_y()
+        x_curr = 10
+        for w, val, al in zip(widths, vals, aligns):
+            pdf.rect(x_curr, y_start, w, row_h, style="DF")
+            pdf.set_xy(x_curr + 1, y_start + 1)
+            pdf.multi_cell(w - 2, 4.1, val, align=al)
+            x_curr += w
+        pdf.set_y(y_start + row_h)
+
+
+def export_summary_pdf(
+    panels: list[dict],
+    summary_df: pd.DataFrame,
+    ext_session_df: pd.DataFrame,
+    ext_balance_df: pd.DataFrame,
+    room_summary_df: pd.DataFrame,
+    internal_summary_df: pd.DataFrame,
+    external_summary_df: pd.DataFrame,
+    total_projects: int,
+    total_faculty: int,
+    total_rooms: int,
+    logo_img: Image.Image,
+    semester: str,
+    exam_title: str,
+    output_path: str,
+):
+    inhouse_cnt = sum(len(p["projects"]) for p in panels if p["project_type"] == "In-House")
+    offcampus_cnt = sum(len(p["projects"]) for p in panels if p["project_type"] == "Off-Campus Internship")
+    pg_cnt = sum(len(p["projects"]) for p in panels if get_programme_level(p["programme"]) == "PG")
+    ug_cnt = sum(len(p["projects"]) for p in panels if get_programme_level(p["programme"]) == "UG")
+
+    pdf = PanelSchedulePDF(
+        logo_img=logo_img,
+        semester=semester,
+        exam_title=exam_title,
+        subtitle_tag="ADMINISTRATIVE PROGRAMME, EXTERNAL SESSION (UG/PG) & BALANCED LOAD SUMMARY",
+        orientation="P",
+        unit="mm",
+        format="A4",
+    )
+    pdf.set_top_margin(pdf.header_bottom_y)
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+
+    pdf.set_fill_color(30, 58, 138)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 8.2)
+    pdf.cell(
+        190,
+        8,
+        f"TOTAL: {total_projects} STUDENTS (UG: {ug_cnt} | PG: {pg_cnt} | In-House: {inhouse_cnt} | Off-Campus: {offcampus_cnt})  |  "
+        f"{len(panels)} PANELS  |  {total_rooms} ROOMS",
+        new_x=XPos.LMARGIN,
+        new_y=YPos.NEXT,
+        align="C",
+        fill=True,
+    )
+    pdf.ln(2)
+
+    sum_widths = [12, 18, 22, 28, 22, 38, 39, 11]
+    sum_headers = ["Panel", "Prog.", "Project Type", "Date & Session", "Venue", "External Examiner", "Panel In-charge", "Stud."]
+
+    pdf.set_fill_color(219, 234, 254)
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "B", 7.0)
+    for w, h in zip(sum_widths, sum_headers):
+        pdf.cell(w, 7, h, border=1, align="C", fill=True)
+    pdf.ln()
+
+    line_h = 3.9
+    for idx, r in summary_df.iterrows():
+        sess_prefix = f"{r['Session']}: " if r.get("Session") else ""
+        vals = [
+            f"P-{r['Panel_No']}",
+            safe_str(r["Programme"]),
+            safe_str(r["Project_Type"]),
+            safe_str(f"{r['Exam_Date']}\n{sess_prefix}{r['Exam_Time']}"),
+            safe_str(f"{r['Venue']}"),
+            safe_str(r["External_Examiner"]),
+            safe_str(r["Panel_Incharge"]),
+            str(r["Number_of_Projects_Assigned"]),
+        ]
+        aligns = ["C", "C", "C", "C", "C", "L", "L", "C"]
+
+        pdf.set_font("Helvetica", "", 7.0)
+        max_lines = max(len(pdf.multi_cell(w - 2, line_h, val, dry_run=True, output="LINES")) for w, val in zip(sum_widths, vals))
+        row_h = max(7, max_lines * line_h + 2)
+
+        if pdf.get_y() + row_h > 275:
+            pdf.add_page()
+            pdf.set_fill_color(219, 234, 254)
+            pdf.set_font("Helvetica", "B", 7.0)
+            for w, h in zip(sum_widths, sum_headers):
+                pdf.cell(w, 7, h, border=1, align="C", fill=True)
+            pdf.ln()
+            pdf.set_font("Helvetica", "", 7.0)
+
+        bg = (248, 250, 252) if idx % 2 == 1 else (255, 255, 255)
+        pdf.set_fill_color(*bg)
+        y_start = pdf.get_y()
+        x_curr = 10
+        for w, val, al in zip(sum_widths, vals, aligns):
+            pdf.rect(x_curr, y_start, w, row_h, style="DF")
+            pdf.set_xy(x_curr + 1, y_start + 1)
+            pdf.multi_cell(w - 2, line_h, val, align=al)
+            x_curr += w
+        pdf.set_y(y_start + row_h)
+
+    pdf.ln(6)
+    if pdf.get_y() > 240:
+        pdf.add_page()
+
+    pdf.set_fill_color(88, 28, 135)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 9.0)
+    pdf.cell(
+        190,
+        7.5,
+        "EXTERNAL EXAMINER DATE & SESSION-WISE SUMMARY (UG / PG & STUDENTS ALLOTTED)",
+        new_x=XPos.LMARGIN,
+        new_y=YPos.NEXT,
+        align="C",
+        fill=True,
+    )
+    pdf.ln(1)
+
+    ext_widths = [24, 38, 52, 16, 40, 20]
+    ext_headers = ["Date", "Session & Time", "External Examiner", "UG / PG", "Panel & Programme", "Students"]
+
+    pdf.set_fill_color(243, 232, 255)
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "B", 7.5)
+    for w, h in zip(ext_widths, ext_headers):
+        pdf.cell(w, 7, h, border=1, align="C", fill=True)
+    pdf.ln()
+
+    for idx, er in ext_session_df.iterrows():
+        vals = [
+            safe_str(er["Exam_Date"]),
+            safe_str(er["Session_Time"]),
+            safe_str(er["External_Examiner"]),
+            safe_str(er["Level"]),
+            safe_str(er["Panel_Programme"]),
+            str(er["Students_Allotted"]),
+        ]
+        aligns = ["C", "C", "L", "C", "L", "C"]
+        pdf.set_font("Helvetica", "", 7.4)
+        max_lines = max(len(pdf.multi_cell(w - 2, 4.0, val, dry_run=True, output="LINES")) for w, val in zip(ext_widths, vals))
+        row_h = max(6.8, max_lines * 4.0 + 2)
+
+        if pdf.get_y() + row_h > 275:
+            pdf.add_page()
+            pdf.set_fill_color(243, 232, 255)
+            pdf.set_font("Helvetica", "B", 7.5)
+            for w, h in zip(ext_widths, ext_headers):
+                pdf.cell(w, 7, h, border=1, align="C", fill=True)
+            pdf.ln()
+            pdf.set_font("Helvetica", "", 7.4)
+
+        bg = (248, 250, 252) if idx % 2 == 1 else (255, 255, 255)
+        pdf.set_fill_color(*bg)
+        y_start = pdf.get_y()
+        x_curr = 10
+        for w, val, al in zip(ext_widths, vals, aligns):
+            pdf.rect(x_curr, y_start, w, row_h, style="DF")
+            pdf.set_xy(x_curr + 1, y_start + 1)
+            pdf.multi_cell(w - 2, 4.0, val, align=al)
+            x_curr += w
+        pdf.set_y(y_start + row_h)
+
+    pdf.ln(6)
+    if pdf.get_y() > 240:
+        pdf.add_page()
+
+    pdf.set_fill_color(126, 34, 206)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 9.0)
+    pdf.cell(
+        190,
+        7.5,
+        "EXTERNAL EXAMINER BALANCED STUDENT LOAD SUMMARY",
+        new_x=XPos.LMARGIN,
+        new_y=YPos.NEXT,
+        align="C",
+        fill=True,
+    )
+    pdf.ln(1)
+
+    bal_widths = [54, 18, 28, 66, 24]
+    bal_headers = ["External Examiner", "Sessions", "UG / PG Split", "Session Breakdown (Students)", "Total Students"]
+    pdf.set_fill_color(237, 233, 254)
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "B", 7.5)
+    for w, h in zip(bal_widths, bal_headers):
+        pdf.cell(w, 7, h, border=1, align="C", fill=True)
+    pdf.ln()
+
+    for idx, br in ext_balance_df.iterrows():
+        vals = [
+            safe_str(br["External_Examiner"]),
+            str(br["Sessions"]),
+            safe_str(br["UG_PG_Split"]),
+            safe_str(br["Session_Breakdown"]),
+            str(br["Total_Students"]),
+        ]
+        aligns = ["L", "C", "C", "L", "C"]
+        pdf.set_font("Helvetica", "", 7.4)
+        max_lines = max(len(pdf.multi_cell(w - 2, 4.0, val, dry_run=True, output="LINES")) for w, val in zip(bal_widths, vals))
+        row_h = max(6.8, max_lines * 4.0 + 2)
+        if pdf.get_y() + row_h > 275:
+            pdf.add_page()
+
+        bg = (248, 250, 252) if idx % 2 == 1 else (255, 255, 255)
+        pdf.set_fill_color(*bg)
+        y_start = pdf.get_y()
+        x_curr = 10
+        for w, val, al in zip(bal_widths, vals, aligns):
+            pdf.rect(x_curr, y_start, w, row_h, style="DF")
+            pdf.set_xy(x_curr + 1, y_start + 1)
+            pdf.multi_cell(w - 2, 4.0, val, align=al)
+            x_curr += w
+        pdf.set_y(y_start + row_h)
+
+    pdf.ln(6)
+    if pdf.get_y() > 245:
+        pdf.add_page()
+
+    pdf.set_fill_color(15, 118, 110)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 9.0)
+    pdf.cell(190, 7.5, "ROOM / VENUE-WISE PANEL DISTRIBUTION SUMMARY", new_x=XPos.LMARGIN, new_y=YPos.NEXT, align="C", fill=True)
+    pdf.ln(1)
+
+    r_widths = [38, 24, 100, 28]
+    r_headers = ["Room / Venue", "Sessions", "Assigned Panels (Date)", "Total Students"]
+    pdf.set_fill_color(204, 251, 241)
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("Helvetica", "B", 8.2)
+    for w, h in zip(r_widths, r_headers):
+        pdf.cell(w, 7, h, border=1, align="C", fill=True)
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 7.8)
+    for idx, rr in room_summary_df.iterrows():
+        vals = [safe_str(rr["Venue"]), str(rr["Panels_Count"]), safe_str(rr["Panels_List"]), str(rr["Total_Projects"])]
+        aligns = ["C", "C", "L", "C"]
+        max_lines = max(len(pdf.multi_cell(w - 2, 4.2, val, dry_run=True, output="LINES")) for w, val in zip(r_widths, vals))
+        row_h = max(6.5, max_lines * 4.2 + 2)
+        if pdf.get_y() + row_h > 275:
+            pdf.add_page()
+
+        bg = (248, 250, 252) if idx % 2 == 1 else (255, 255, 255)
+        pdf.set_fill_color(*bg)
+        y_start = pdf.get_y()
+        x_curr = 10
+        for w, val, al in zip(r_widths, vals, aligns):
+            pdf.rect(x_curr, y_start, w, row_h, style="DF")
+            pdf.set_xy(x_curr + 1, y_start + 1)
+            pdf.multi_cell(w - 2, 4.2, val, align=al)
+            x_curr += w
+        pdf.set_y(y_start + row_h)
+
+    _pdf_draw_examiner_summary_table(
+        pdf,
+        "INTERNAL EXAMINER SUMMARY (PANEL IN-CHARGE)",
+        internal_summary_df,
+        banner_rgb=(30, 58, 138),
+        hdr_rgb=(219, 234, 254),
+    )
+    _pdf_draw_examiner_summary_table(
+        pdf,
+        "EXTERNAL EXAMINER SUMMARY",
+        external_summary_df,
+        banner_rgb=(88, 28, 135),
+        hdr_rgb=(243, 232, 255),
+    )
+
+    pdf.output(output_path)
+
+
+def export_schedule_pdf(panels: list[dict], logo_img: Image.Image, semester: str, exam_title: str, output_path: str):
+    pdf = PanelSchedulePDF(logo_img=logo_img, semester=semester, exam_title=exam_title, orientation="P", unit="mm", format="A4")
+    pdf.set_top_margin(pdf.header_bottom_y)
+    pdf.set_auto_page_break(auto=True, margin=15)
+
+    col_widths = [10, 24, 30, 50, 22, 22, 32]
+    headers = ["S.NO", "REGISTER NO", "STUDENT NAME", "PROJECT TITLE", "PROJECT TYPE", "DOMAIN", "GUIDE NAME"]
+    page_bottom_limit = 280
+
+    def draw_table_headers(panel: dict, is_continuation: bool = False):
+        if is_continuation:
+            pdf.set_fill_color(230, 238, 248)
+            pdf.set_draw_color(160, 175, 200)
+            pdf.set_font("Helvetica", "B", 8.2)
+            pdf.set_text_color(15, 23, 42)
+            pdf.cell(
+                190,
+                6.5,
+                f"PANEL {panel['panel_no']} ({safe_str(panel['programme'])} - {safe_str(panel['project_type'])}) - Continued   |   "
+                f"VENUE: {safe_str(panel['venue'])}",
+                border=1,
+                new_x=XPos.LMARGIN,
+                new_y=YPos.NEXT,
+                align="C",
+                fill=True,
+            )
+            pdf.ln(1.5)
+
+        pdf.set_fill_color(219, 234, 254)
+        pdf.set_text_color(15, 23, 42)
+        pdf.set_font("Helvetica", "B", 7.2)
+        for w, h in zip(col_widths, headers):
+            pdf.cell(w, 7, h, border=1, align="C", fill=True)
+        pdf.ln()
+
+    def panel_number_sort_key(panel: dict):
+        value = panel.get("panel_no", "")
+        try:
+            return (0, int(float(str(value).strip())))
+        except (TypeError, ValueError):
+            return (1, str(value).strip().casefold())
+
+    panels_for_pdf = sorted(panels, key=panel_number_sort_key)
+
+    for panel in panels_for_pdf:
+        pdf.add_page()
+        lvl = get_programme_level(panel["programme"])
+        sess_tag = f"{panel['session_name']} | " if panel.get("session_name") else ""
+        pdf.set_fill_color(230, 238, 248)
+        pdf.set_draw_color(160, 175, 200)
+        pdf.set_font("Helvetica", "B", 7.5)
+        pdf.set_text_color(15, 23, 42)
+        pdf.cell(
+            190,
+            7,
+            f"PROGRAMME: {safe_str(panel['programme'])} ({lvl}) | {safe_str(panel['project_type'])} | "
+            f"DATE: {safe_str(panel['exam_date'])} | {safe_str(sess_tag)}{safe_str(panel['exam_time'])} | "
+            f"VENUE: {safe_str(panel['venue'])}",
+            border=1,
+            new_x=XPos.LMARGIN,
+            new_y=YPos.NEXT,
+            align="C",
+            fill=True,
         )
-        stu["Mapped_Guide_Name"] = stu["_Sheet_Guide_Name"].fillna("").replace("", pd.NA).combine_first(
-            stu["Mapped_Guide_Name"]
-        ).fillna("")
-    else:
-        stu["Mapped_Guide_Email"] = ""
 
-    out = marks_df.copy()
-    out["_reg_key"] = out["Reg_No"].astype(str).str.strip().str.upper()
-    add_cols = ["_reg_key", "Mapped_Project_Title", "Mapped_Guide_ERP", "Mapped_Guide_Name", "Mapped_Guide_Email"]
-    merged = pd.merge(out, stu[add_cols].drop_duplicates(subset=["_reg_key"]), on="_reg_key", how="left")
-    merged.drop(columns=["_reg_key"], inplace=True)
-    return merged
+        pdf.set_fill_color(15, 118, 110) if panel["project_type"] == "Off-Campus Internship" else pdf.set_fill_color(30, 58, 138)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 9)
+        panel_title = (
+            f"PANEL {panel['panel_no']} ({safe_str(panel['programme'])} [{lvl}] - {safe_str(panel['project_type'])})  |  "
+            f"Students Allotted: {len(panel['projects'])}\n"
+            f"External Examiner: {safe_str(panel['ie_name'])}\n"
+            f"Panel In-charge: {safe_str(panel['pi_name'])}"
+        )
+        pdf.multi_cell(190, 5.8, panel_title, border=1, align="L", fill=True)
+        pdf.ln(2)
+
+        draw_table_headers(panel, is_continuation=False)
+        line_h = 4.4
+        for idx, proj in enumerate(panel["projects"]):
+            row_vals = [
+                str(idx + 1),
+                safe_str(proj["reg_no"]),
+                safe_str(proj["student_name"]),
+                safe_str(proj["project_title"]),
+                safe_str(proj["project_type"]),
+                safe_str(proj["domain"]),
+                safe_str(proj["guide_name"]),
+            ]
+            pdf.set_font("Helvetica", "", 7.6)
+            max_lines = max(len(pdf.multi_cell(w - 2, line_h, val, dry_run=True, output="LINES")) for w, val in zip(col_widths, row_vals))
+            row_h = max(9, max_lines * line_h + 2)
+
+            if pdf.get_y() + row_h > page_bottom_limit:
+                pdf.add_page()
+                draw_table_headers(panel, is_continuation=True)
+
+            y_start = pdf.get_y()
+            x_curr = 10
+            bg = (248, 250, 252) if idx % 2 == 1 else (255, 255, 255)
+            pdf.set_fill_color(*bg)
+            pdf.set_font("Helvetica", "", 7.6)
+            pdf.set_text_color(15, 23, 42)
+
+            for c_idx, (w, val) in enumerate(zip(col_widths, row_vals)):
+                pdf.rect(x_curr, y_start, w, row_h, style="DF")
+                pdf.set_xy(x_curr + 1, y_start + 1)
+                align = "C" if c_idx in (0, 1, 4, 5) else "L"
+                pdf.multi_cell(w - 2, line_h, val, align=align)
+                x_curr += w
+            pdf.set_y(y_start + row_h)
+
+    pdf.output(output_path)
 
 
-def clear_panel_auth_state():
-    for k in [
-        "active_panel",
-        "active_user",
-        "panel_login_at",
-        "otp_pending_panel",
-        "otp_pending_user",
-        "otp_pending_email",
-        "otp_pending_scope",
-    ]:
-        st.session_state.pop(k, None)
+def _docx_set_cell_bg(cell, hex_color: str):
+    shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{hex_color}"/>')
+    cell._tc.get_or_add_tcPr().append(shading)
 
 
-def clear_guide_auth_state():
-    for k in [
-        "active_guide_erp",
-        "active_guide_email",
-        "active_guide_name",
-        "guide_login_at",
-        "guide_otp_pending_erp",
-        "guide_otp_pending_email",
-        "guide_otp_pending_name",
-        "guide_otp_pending_scope",
-    ]:
-        st.session_state.pop(k, None)
+def _docx_style_table(table, col_widths, border_color="A0AFC8"):
+    tblPr = table._tbl.tblPr
+    borders = parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        f'<w:top w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>'
+        f'<w:left w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>'
+        f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>'
+        f'<w:right w:val="single" w:sz="6" w:space="0" w:color="{border_color}"/>'
+        f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+        f'<w:insideV w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+        f'</w:tblBorders>'
+    )
+    cell_mar = parse_xml(
+        f'<w:tblCellMar {nsdecls("w")}>'
+        f'<w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/>'
+        f'<w:left w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/>'
+        f'</w:tblCellMar>'
+    )
+    tblPr.append(borders)
+    tblPr.append(cell_mar)
+    for c_idx, w in enumerate(col_widths):
+        table.columns[c_idx].width = w
 
 
-# ---------------------------------------------------------
-# 4. HEADER BANNER & TABS
-# ---------------------------------------------------------
-active_review_global = get_active_review()
+def _docx_format_cell(cell, text: str, font_size: float = 8.5, bold: bool = False, color_rgb=(15, 23, 42), align=WD_ALIGN_PARAGRAPH.LEFT, bg_hex: str = None):
+    cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+    if bg_hex and bg_hex != "FFFFFF":
+        _docx_set_cell_bg(cell, bg_hex)
+    p = cell.paragraphs[0]
+    p.alignment = align
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.1
+    run = p.add_run(str(text))
+    run.font.name = "Calibri"
+    run.font.size = Pt(font_size)
+    run.bold = bold
+    run.font.color.rgb = RGBColor(*color_rgb)
 
-st.markdown(
-    f"""
-    <div class="banner-box">
-        <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • ACTIVE PHASE: {esc(active_review_global)}</div>
-        <h2>🎓 VIT SCORE — PROJECT REVIEW EVALUATION PORTAL</h2>
-        <p>School of Computer Science and Engineering &amp; Information Systems • Panel &amp; Guide Mark Submission</p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 
-tab_panel, tab_guide, tab_admin = st.tabs(
-    [
-        "🧑‍🏫 Panel In-charge Mark Entry",
-        "👨‍🏫 Guide Mark Entry",
-        "🔐 Admin Setup & Master Export",
+def _docx_add_examiner_summary_table(doc: Document, title: str, df: pd.DataFrame, banner_hex: str, hdr_hex: str):
+    doc.add_paragraph().paragraph_format.space_before = Pt(6)
+
+    banner = doc.add_table(rows=1, cols=1)
+    banner.alignment = WD_TABLE_ALIGNMENT.CENTER
+    banner.autofit = False
+    _docx_style_table(banner, [Inches(7.37)], banner_hex)
+    _docx_format_cell(
+        banner.cell(0, 0),
+        title,
+        font_size=9.0,
+        bold=True,
+        color_rgb=(255, 255, 255),
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        bg_hex=banner_hex,
+    )
+
+    widths = [Inches(0.50), Inches(0.95), Inches(2.50), Inches(0.85), Inches(1.62), Inches(0.95)]
+    headers = ["S.NO", "ERP ID", "NAME", "PANEL COUNT", "PANEL NUMBER", "TOTAL STUDENTS"]
+    aligns = [
+        WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.LEFT,
+        WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.CENTER,
     ]
-)
 
-# ---------------------------------------------------------
-# 5. TAB 1: PANEL IN-CHARGE MARK ENTRY (WITH HARDENED OTP)
-# ---------------------------------------------------------
-with tab_panel:
-    active_review = get_active_review()
-
-    if st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
-        clear_panel_auth_state()
-        st.warning("Panel session expired after 30 minutes. Please verify via OTP again.")
-
-    active_panel = st.session_state.get("active_panel", "")
-    active_user = st.session_state.get("active_user", "")
-
-    if not (active_panel and active_user):
-        st.markdown(
-            f'<div class="section-card"><h3>🔑 Panel In-charge OTP Authentication ({esc(active_review)})</h3></div>',
-            unsafe_allow_html=True,
-        )
-        col1, col2, col3 = st.columns([2, 2, 1])
-        with col1:
-            panel_input = st.text_input("Panel Number (e.g., P1 or 1)", key="panel_no_input").strip().upper()
-        with col2:
-            user_input = st.text_input(
-                "Registered VIT Email or Username (e.g., abc or abc@vit.ac.in)", key="faculty_user_input"
-            ).strip().lower()
-        with col3:
-            st.write("")
-            st.write("")
-            send_otp_btn = st.button("📧 Send OTP", type="primary", use_container_width=True, key="panel_send_otp")
-
-        if send_otp_btn:
-            if not panel_input or not user_input:
-                st.error("Enter both Panel Number and Email/Username.")
-            else:
-                try:
-                    panels_df = read_static_sheet(
-                        "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
-                    )
-                    if panels_df.empty:
-                        st.error("No panels found in Google Sheets. Please ask Admin to upload the Panel Schedule PDF.")
-                    else:
-                        clean_user = extract_username(user_input)
-                        clean_panel = norm_panel(panel_input)
-                        panels_df["Panel_Norm"] = panels_df["Panel_No"].apply(norm_panel)
-                        panels_df["User_Clean"] = panels_df["Incharge_Username"].apply(extract_username)
-
-                        matched = panels_df[
-                            (panels_df["Panel_Norm"] == clean_panel)
-                            & (panels_df["User_Clean"] == clean_user)
-                        ]
-                        if matched.empty:
-                            st.error("Invalid Panel Number or Email/Username. Check your assigned Panel Number and Email.")
-                        else:
-                            vit_domain = str(st.secrets.get("VIT_EMAIL_DOMAIN", "vit.ac.in")).strip().lower()
-                            sheet_recipients = set()
-                            for _, mr in matched.iterrows():
-                                raw_val = str(mr["Incharge_Username"]).replace("'", "").strip().lower()
-                                if "@" in raw_val:
-                                    sheet_recipients.add(raw_val)
-                                else:
-                                    sheet_recipients.add(f"{extract_username(raw_val)}@{vit_domain}")
-
-                            if len(sheet_recipients) != 1:
-                                st.error(
-                                    "Ambiguous panel configuration detected in the 'Panels' sheet. Contact Admin to resolve duplicate entries."
-                                )
-                            else:
-                                recipient = next(iter(sheet_recipients))
-                                if "@" in user_input and user_input != recipient:
-                                    st.error(
-                                        "The email address entered does not match the registered email for this Panel."
-                                    )
-                                else:
-                                    scope_key = f"PANEL_{clean_panel}_{clean_user}"
-                                    allowed, limit_msg = check_and_record_otp_send(scope_key)
-                                    if not allowed:
-                                        st.warning(limit_msg)
-                                    else:
-                                        otp_code = f"{secrets.randbelow(1000000):06d}"
-                                        with st.spinner(f"Sending 6-digit OTP to {recipient}..."):
-                                            send_otp_email(recipient, f"Panel {clean_panel}", otp_code)
-
-                                        store_server_otp(scope_key, hmac_otp(otp_code, f"PANEL_{clean_panel}", clean_user))
-                                        st.session_state["otp_pending_panel"] = clean_panel
-                                        st.session_state["otp_pending_user"] = clean_user
-                                        st.session_state["otp_pending_email"] = recipient
-                                        st.session_state["otp_pending_scope"] = scope_key
-                                        st.success(
-                                            f"✅ A 6-digit OTP has been sent to **{recipient}** (valid for 5 minutes)."
-                                        )
-                except Exception as e:
-                    st.error(f"Failed to send OTP: {e}")
-
-        if st.session_state.get("otp_pending_scope"):
-            pending_email = st.session_state.get("otp_pending_email", "")
-            pending_panel = st.session_state.get("otp_pending_panel", "")
-            pending_user = st.session_state.get("otp_pending_user", "")
-            pending_scope = st.session_state.get("otp_pending_scope", "")
-
-            st.markdown(
-                f'<div class="otp-banner">📩 Enter the 6-digit OTP sent to <b>{esc(pending_email)}</b> for Panel <b>{esc(pending_panel)}</b></div>',
-                unsafe_allow_html=True,
-            )
-
-            o_col1, o_col2, o_col3 = st.columns([2, 1, 1])
-            with o_col1:
-                entered_otp = st.text_input(
-                    "6-Digit Verification OTP", max_chars=6, placeholder="e.g., 482910", key="otp_code_input"
-                ).strip()
-            with o_col2:
-                st.write("")
-                st.write("")
-                verify_otp_btn = st.button("🔓 Verify & Load Panel", type="primary", use_container_width=True, key="panel_verify_otp")
-            with o_col3:
-                st.write("")
-                st.write("")
-                resend_btn = st.button("🔄 Resend OTP", use_container_width=True, key="panel_resend_otp")
-
-            if resend_btn:
-                allowed, limit_msg = check_and_record_otp_send(pending_scope)
-                if not allowed:
-                    st.warning(limit_msg)
-                else:
-                    try:
-                        new_otp = f"{secrets.randbelow(1000000):06d}"
-                        with st.spinner(f"Resending OTP to {pending_email}..."):
-                            send_otp_email(pending_email, f"Panel {pending_panel}", new_otp)
-                        store_server_otp(pending_scope, hmac_otp(new_otp, f"PANEL_{pending_panel}", pending_user))
-                        st.success(f"✅ New OTP sent to **{pending_email}**.")
-                    except Exception as e:
-                        st.error(f"Could not resend OTP: {e}")
-
-            if verify_otp_btn:
-                if not entered_otp or len(entered_otp) != 6 or not entered_otp.isdigit():
-                    st.error("Please enter a valid 6-digit numeric OTP.")
-                else:
-                    candidate = hmac_otp(entered_otp, f"PANEL_{pending_panel}", pending_user)
-                    ok, err_msg = verify_server_otp(pending_scope, candidate)
-                    if ok:
-                        st.session_state["active_panel"] = pending_panel
-                        st.session_state["active_user"] = pending_user
-                        st.session_state["panel_login_at"] = time.time()
-                        for k in ["otp_pending_panel", "otp_pending_user", "otp_pending_email", "otp_pending_scope"]:
-                            st.session_state.pop(k, None)
-                        st.rerun()
-                    else:
-                        st.error(err_msg)
-
-    if active_panel and active_user:
-        if st.button("🚪 Logout from Panel", key="panel_logout"):
-            clear_panel_auth_state()
-            st.rerun()
-        try:
-            ss = get_spreadsheet()
-            panels_df = read_static_sheet(
-                "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
-            )
-            if panels_df.empty:
-                st.error("No panels found in Google Sheets. Please ask Admin to upload the Panel Schedule PDF.")
-                st.stop()
-
-            students_df = read_static_sheet(
-                "Students",
-                ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_ERP", "Guide_Name"),
-            )
-            criteria_df = read_static_sheet(
-                SHEET_PANEL_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
-            )
-            submitted_df = read_live_sheet(
-                "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
-            )
-
-            panels_df["Panel_Norm"] = panels_df["Panel_No"].apply(norm_panel)
-            panels_df["User_Clean"] = panels_df["Incharge_Username"].apply(extract_username)
-
-            matched_panel = panels_df[
-                (panels_df["Panel_Norm"] == norm_panel(active_panel))
-                & (panels_df["User_Clean"] == active_user)
-            ]
-
-            if matched_panel.empty:
-                st.error("Panel assignment could not be verified.")
-            else:
-                official_panel_no = norm_panel(matched_panel.iloc[0]["Panel_No"])
-                incharge_name = str(matched_panel.iloc[0]["Incharge_Name"]).strip()
-                venue_info = str(matched_panel.iloc[0].get("Venue", "")).strip()
-                slot_info = str(matched_panel.iloc[0].get("Slot", "")).strip()
-                extra_meta = " | ".join(
-                    p for p in [f"Venue: **{venue_info}**" if venue_info else "", f"Slot: **{slot_info}**" if slot_info else ""] if p
-                )
-                st.success(
-                    f"✅ OTP Verified | Phase: **{active_review}** | Panel **{official_panel_no}** | In-charge: **{incharge_name or active_user}** (`{active_user}`)"
-                    + (f" | {extra_meta}" if extra_meta else "")
-                )
-
-                is_locked = (
-                    not submitted_df.empty
-                    and (submitted_df["Panel_No"].apply(norm_panel) == official_panel_no).any()
-                )
-                if is_locked:
-                    st.warning(
-                        "🔒 Marks for this panel have already been finalized and submitted. Contact Admin to unlock if edits are required."
-                    )
-
-                panel_students = students_df[
-                    students_df["Panel_No"].apply(norm_panel) == official_panel_no
-                ].copy()
-
-                if panel_students.empty:
-                    st.info("No students assigned to this panel yet.")
-                elif criteria_df.empty:
-                    st.warning("Panel evaluation criteria have not been uploaded by Admin yet.")
-                else:
-                    inhouse_headers = build_marks_headers_for_type(criteria_df, TYPE_INHOUSE, is_guide=False)
-                    offcampus_headers = build_marks_headers_for_type(criteria_df, TYPE_OFFCAMPUS, is_guide=False)
-
-                    marks_inhouse_df = read_live_sheet(SHEET_MARKS_INHOUSE, tuple(inhouse_headers))
-                    marks_offcampus_df = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers))
-
-                    st.markdown(
-                        f'<div class="section-card-teal"><h3>📝 Panel Student Evaluation Entry ({esc(active_review)})</h3></div>',
-                        unsafe_allow_html=True,
-                    )
-                    st.caption(
-                        f"Press Tab to move smoothly across criteria fields. Marks are automatically saved to '{MASTER_MARKS_SHEET}' under Label_N - {active_review} & Total - {active_review} so previous reviews are never overwritten."
-                    )
-
-                    saved_count = 0
-
-                    for idx, stu in panel_students.iterrows():
-                        reg_no = str(stu["Reg_No"]).strip().upper()
-                        stu_name = str(stu["Student_Name"]).strip()
-                        proj_title = str(stu["Project_Title"]).strip()
-                        stu_proj_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
-
-                        target_sheet_name = get_marks_sheet_name(stu_proj_type, is_guide=False)
-                        opposite_sheet_name = get_opposite_marks_sheet_name(stu_proj_type, is_guide=False)
-                        target_headers = (
-                            offcampus_headers
-                            if stu_proj_type == TYPE_OFFCAMPUS
-                            else inhouse_headers
-                        )
-                        target_marks_df = (
-                            marks_offcampus_df
-                            if stu_proj_type == TYPE_OFFCAMPUS
-                            else marks_inhouse_df
-                        )
-
-                        stu_criteria_df = get_criteria_for_type(criteria_df, stu_proj_type)
-                        crit_records = stu_criteria_df.to_dict("records")
-                        num_cols = min(4, max(1, len(crit_records)))
-                        max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
-
-                        existing = target_marks_df[
-                            (target_marks_df["Reg_No"].astype(str).str.strip().str.upper() == reg_no)
-                            & (target_marks_df["Panel_No"].apply(norm_panel) == official_panel_no)
-                        ]
-                        prev_row = existing.iloc[0].to_dict() if not existing.empty else {}
-                        prev_status = str(prev_row.get("Status", "")).upper()
-                        row_valid = is_valid_saved_record(prev_row, max_possible)
-                        if row_valid:
-                            saved_count += 1
-
-                        status_badge = (
-                            f"🟢 SAVED ({prev_row.get('Total_Marks', '')})"
-                            if row_valid and prev_status == "PRESENT"
-                            else ("🟠 ABSENT (AB)" if row_valid and prev_status == "AB" else "🟣 PENDING")
-                        )
-
-                        with st.expander(
-                            f"{status_badge}  |  [{stu_proj_type}]  |  {reg_no} — {stu_name}  •  {proj_title[:55]}",
-                            expanded=not row_valid,
-                        ):
-                            pill_cls = (
-                                "ptype-pill-offcampus"
-                                if stu_proj_type == TYPE_OFFCAMPUS
-                                else "ptype-pill-inhouse"
-                            )
-                            st.markdown(
-                                f'<div class="{pill_cls}">📂 Panel Rubric ({esc(SHEET_PANEL_CRITERIA)}): {esc(stu_proj_type)} ({len(crit_records)} Criteria • Max {max_possible:.1f} → {esc(MASTER_MARKS_SHEET)} [{esc(active_review)}])</div>',
-                                unsafe_allow_html=True,
-                            )
-
-                            is_absent = st.checkbox(
-                                "Mark Student Absent (AB)",
-                                value=(prev_status == "AB"),
-                                key=f"ab_{reg_no}",
-                                disabled=is_locked,
-                            )
-
-                            with st.form(key=f"eval_form_{reg_no}", border=False):
-                                raw_entered_scores = {}
-                                display_total = 0.0
-
-                                for row_start in range(0, len(crit_records), num_cols):
-                                    row_items = crit_records[row_start : row_start + num_cols]
-                                    cols = st.columns(num_cols)
-                                    for col_idx, crow in enumerate(row_items):
-                                        c_idx = row_start + col_idx
-                                        cname = build_criterion_col_label(crow)
-                                        max_m = float(crow["Max_Marks"])
-                                        default_m = min(max(get_prev_criterion_score(prev_row, cname), 0.0), max_m)
-
-                                        with cols[col_idx]:
-                                            val = st.number_input(
-                                                cname,
-                                                min_value=0.0,
-                                                max_value=max_m,
-                                                value=default_m,
-                                                step=0.5,
-                                                key=f"m_{reg_no}_{stu_proj_type}_{c_idx}",
-                                                disabled=is_locked or is_absent,
-                                            )
-                                        raw_entered_scores[cname] = val
-                                        if not is_absent:
-                                            display_total += val
-
-                                remarks = st.text_input(
-                                    "Panel Remarks (Mandatory *)",
-                                    value=str(prev_row.get("Remarks", "")),
-                                    placeholder="Enter panel evaluation remarks (required)...",
-                                    key=f"rem_{reg_no}",
-                                    disabled=is_locked,
-                                )
-
-                                if is_absent:
-                                    st.markdown(
-                                        '<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>',
-                                        unsafe_allow_html=True,
-                                    )
-                                else:
-                                    st.markdown(
-                                        f'<div class="score-pill">🎯 Total Score: <span>{display_total:.1f} / {max_possible:.1f}</span></div>',
-                                        unsafe_allow_html=True,
-                                    )
-
-                                save_clicked = st.form_submit_button(
-                                    f"💾 Save {active_review} Marks for {reg_no}",
-                                    disabled=is_locked,
-                                )
-
-                            if save_clicked and not is_locked:
-                                clean_remarks = remarks.strip()
-                                validated_scores, computed_total, val_errors = validate_and_compute_scores(
-                                    crit_records, raw_entered_scores, is_absent
-                                )
-                                if not clean_remarks:
-                                    st.error("Panel Remarks are mandatory. Please enter remarks before saving.")
-                                elif val_errors:
-                                    st.error("Invalid marks detected:\n- " + "\n- ".join(val_errors))
-                                else:
-                                    new_record = {
-                                        "Panel_No": official_panel_no,
-                                        "Reg_No": reg_no,
-                                        "Student_Name": stu_name,
-                                        "Project_Type": stu_proj_type,
-                                        "Status": "AB" if is_absent else "PRESENT",
-                                        **validated_scores,
-                                        "Total_Marks": computed_total,
-                                        "Remarks": clean_remarks,
-                                        "Updated_By": active_user,
-                                        "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                    }
-                                    # 1. Save to the auto-created unified master sheet under Label_N - <active_review>
-                                    write_to_auto_master_sheet(
-                                        ss,
-                                        review_label=active_review,
-                                        reg_no=reg_no,
-                                        student_name=stu_name,
-                                        panel_no=official_panel_no,
-                                        project_type=stu_proj_type,
-                                        status=new_record["Status"],
-                                        validated_scores=validated_scores,
-                                        computed_total=computed_total,
-                                        remarks=clean_remarks,
-                                    )
-                                    # 2. Save to current working panel sheet for lock/export checks
-                                    upsert_record(
-                                        ss,
-                                        target_sheet_name,
-                                        target_headers,
-                                        "Reg_No",
-                                        reg_no,
-                                        new_record,
-                                    )
-                                    delete_record_by_key(ss, opposite_sheet_name, "Reg_No", reg_no)
-                                    append_audit(
-                                        ss,
-                                        "MARKS_SAVED",
-                                        active_user,
-                                        official_panel_no,
-                                        reg_no,
-                                        f"Phase={active_review}; Master={MASTER_MARKS_SHEET}; Type={stu_proj_type}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
-                                    )
-                                    st.success(
-                                        f"Saved {active_review} marks for {reg_no} ({stu_name}) into '{MASTER_MARKS_SHEET}'."
-                                    )
-                                    time.sleep(0.4)
-                                    st.rerun()
-
-                    total_stu_count = len(panel_students)
-                    pct = int((saved_count / total_stu_count) * 100) if total_stu_count > 0 else 0
-                    st.markdown(
-                        f"""
-                        <div class="progress-banner">
-                            📊 Evaluation Progress ({esc(active_review)}): {saved_count} / {total_stu_count} valid student records saved for Panel {esc(official_panel_no)} ({pct}%)
-                            <div class="progress-track">
-                                <div class="progress-fill" style="width: {pct}%;"></div>
-                            </div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
-                    if not is_locked:
-                        if st.button(
-                            "✅ Final Submit & Lock Panel Marks",
-                            type="primary",
-                            disabled=(saved_count < len(panel_students)),
-                            key="panel_final_submit",
-                        ):
-                            fresh_sub = _fetch_sheet_raw(
-                                "Submitted_Marks", ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
-                            )
-                            if (
-                                not fresh_sub.empty
-                                and (fresh_sub["Panel_No"].apply(norm_panel) == official_panel_no).any()
-                            ):
-                                st.error("This panel has already been submitted. Refresh the page.")
-                                st.stop()
-
-                            all_ok, missing_regs = verify_all_panel_students_saved(
-                                panel_students,
-                                official_panel_no,
-                                criteria_df,
-                                inhouse_headers,
-                                offcampus_headers,
-                            )
-                            if not all_ok:
-                                st.error(
-                                    "Cannot lock panel yet. Valid marks & remarks are missing in Google Sheets for: "
-                                    + ", ".join(missing_regs)
-                                )
-                                st.stop()
-
-                            submit_record = {
-                                "Panel_No": official_panel_no,
-                                "Submitted_By": active_user,
-                                "Submitted_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                "Status": "SUBMITTED",
-                            }
-                            upsert_record(
-                                ss,
-                                "Submitted_Marks",
-                                ["Panel_No", "Submitted_By", "Submitted_At", "Status"],
-                                "Panel_No",
-                                official_panel_no,
-                                submit_record,
-                            )
-                            append_audit(
-                                ss,
-                                "PANEL_SUBMITTED",
-                                active_user,
-                                official_panel_no,
-                                "",
-                                f"Phase={active_review}; Final submission verified ({len(panel_students)} students)",
-                            )
-                            st.success(f"Panel {official_panel_no} marks locked and submitted to Admin!")
-                            st.rerun()
-        except Exception as e:
-            st.error(f"Connection error: {e}")
-
-# ---------------------------------------------------------
-# 6. TAB 2: GUIDE MARK ENTRY (ADMIN-CONTROLLED + HARDENED OTP)
-# ---------------------------------------------------------
-with tab_guide:
-    guide_portal_open = is_guide_entry_enabled()
-
-    if not guide_portal_open:
-        st.markdown(
-            '<div class="section-card-amber"><h3>🔒 Guide Mark Entry — Currently Closed</h3></div>',
-            unsafe_allow_html=True,
-        )
-        st.warning(
-            "Guide Mark Entry is currently **disabled** by the Administrator. "
-            "Please wait until the Admin enables Guide Mark Entry, then click Check Again below."
-        )
-        if st.button("🔄 Check Again", key="guide_check_enabled_btn"):
-            st.cache_data.clear()
-            st.rerun()
-    else:
-        if st.session_state.get("active_guide_erp") and time.time() - st.session_state.get("guide_login_at", time.time()) > 1800:
-            clear_guide_auth_state()
-            st.warning("Guide session expired after 30 minutes. Please verify via OTP again.")
-
-        active_guide_erp = st.session_state.get("active_guide_erp", "")
-        active_guide_email = st.session_state.get("active_guide_email", "")
-        active_guide_name = st.session_state.get("active_guide_name", "")
-
-        if not (active_guide_erp and active_guide_email):
-            st.markdown(
-                '<div class="section-card"><h3>🔑 Project Guide Email OTP Authentication</h3></div>',
-                unsafe_allow_html=True,
-            )
-            st.caption(
-                "Enter your registered Guide Email and Guide ERP ID from the 'Guides' directory to receive a 6-digit login OTP."
-            )
-            g_col1, g_col2, g_col3 = st.columns([2, 2, 1])
-            with g_col1:
-                guide_email_input = st.text_input(
-                    "Registered VIT Email (e.g., faculty@vit.ac.in)", key="guide_email_login_input"
-                ).strip().lower()
-            with g_col2:
-                guide_erp_input = st.text_input(
-                    "Guide ERP ID (Recommended for unique verification)", key="guide_erp_login_input"
-                ).strip()
-            with g_col3:
-                st.write("")
-                st.write("")
-                guide_send_otp_btn = st.button("📧 Send OTP", type="primary", use_container_width=True, key="guide_send_otp")
-
-            if guide_send_otp_btn:
-                if not guide_email_input and not guide_erp_input:
-                    st.error("Enter your registered VIT Email and/or Guide ERP ID.")
-                else:
-                    try:
-                        guides_df = read_live_sheet("Guides", ("Guide_ERP", "Guide_Name", "Guide_Email"))
-                        if guides_df.empty:
-                            st.error("No guides found in the 'Guides' tab. Please ask Admin to populate the Guides sheet.")
-                        else:
-                            guides_df["ERP_Norm"] = guides_df["Guide_ERP"].apply(norm_erp)
-                            guides_df["Email_Clean"] = (
-                                guides_df["Guide_Email"].astype(str).str.replace("'", "").str.strip().str.lower()
-                            )
-                            guides_df["User_Clean"] = guides_df["Email_Clean"].apply(extract_username)
-
-                            matched_g = guides_df.copy()
-                            if guide_email_input:
-                                if "@" in guide_email_input:
-                                    matched_g = matched_g[matched_g["Email_Clean"] == guide_email_input]
-                                else:
-                                    matched_g = matched_g[matched_g["User_Clean"] == extract_username(guide_email_input)]
-                            if guide_erp_input:
-                                matched_g = matched_g[matched_g["ERP_Norm"] == norm_erp(guide_erp_input)]
-
-                            unique_identities = matched_g[["ERP_Norm", "Email_Clean"]].drop_duplicates()
-
-                            if matched_g.empty:
-                                st.error("Guide Email / ERP ID not found in the 'Guides' sheet. Please check your credentials.")
-                            elif len(unique_identities) > 1:
-                                st.error(
-                                    "Multiple guide records matched your input. Please enter BOTH your exact **Registered VIT Email** and **Guide ERP ID** to uniquely identify your account (or contact Admin if duplicate entries exist)."
-                                )
-                            else:
-                                g_row = matched_g.iloc[0]
-                                g_erp_found = norm_erp(g_row["Guide_ERP"])
-                                g_email_found = str(g_row["Email_Clean"]).strip()
-                                g_name_found = str(g_row.get("Guide_Name", "")).strip()
-
-                                if not g_erp_found or "@" not in g_email_found:
-                                    st.error("Valid ERP ID and email are not configured for this guide in Google Sheets.")
-                                else:
-                                    g_scope_key = f"GUIDE_{g_erp_found}_{g_email_found}"
-                                    allowed, limit_msg = check_and_record_otp_send(g_scope_key)
-                                    if not allowed:
-                                        st.warning(limit_msg)
-                                    else:
-                                        otp_code = f"{secrets.randbelow(1000000):06d}"
-                                        with st.spinner(f"Sending 6-digit OTP to {g_email_found}..."):
-                                            send_otp_email(g_email_found, f"Guide ERP {g_erp_found}", otp_code)
-
-                                        store_server_otp(
-                                            g_scope_key, hmac_otp(otp_code, f"GUIDE_{g_erp_found}", g_email_found)
-                                        )
-                                        st.session_state["guide_otp_pending_erp"] = g_erp_found
-                                        st.session_state["guide_otp_pending_email"] = g_email_found
-                                        st.session_state["guide_otp_pending_name"] = g_name_found
-                                        st.session_state["guide_otp_pending_scope"] = g_scope_key
-                                        st.success(
-                                            f"✅ A 6-digit OTP has been sent to **{g_email_found}** (valid for 5 minutes)."
-                                        )
-                    except Exception as e:
-                        st.error(f"Failed to send Guide OTP: {e}")
-
-            if st.session_state.get("guide_otp_pending_scope"):
-                g_pend_email = st.session_state.get("guide_otp_pending_email", "")
-                g_pend_erp = st.session_state.get("guide_otp_pending_erp", "")
-                g_pend_name = st.session_state.get("guide_otp_pending_name", "")
-                g_pend_scope = st.session_state.get("guide_otp_pending_scope", "")
-
-                st.markdown(
-                    f'<div class="otp-banner">📩 Enter the 6-digit OTP sent to <b>{esc(g_pend_email)}</b> (Guide ERP: <b>{esc(g_pend_erp)}</b>)</div>',
-                    unsafe_allow_html=True,
-                )
-
-                go_col1, go_col2, go_col3 = st.columns([2, 1, 1])
-                with go_col1:
-                    g_entered_otp = st.text_input(
-                        "6-Digit Verification OTP", max_chars=6, placeholder="e.g., 482910", key="guide_otp_code_input"
-                    ).strip()
-                with go_col2:
-                    st.write("")
-                    st.write("")
-                    g_verify_btn = st.button("🔓 Verify & Load Students", type="primary", use_container_width=True, key="guide_verify_otp")
-                with go_col3:
-                    st.write("")
-                    st.write("")
-                    g_resend_btn = st.button("🔄 Resend OTP", use_container_width=True, key="guide_resend_otp")
-
-                if g_resend_btn:
-                    allowed, limit_msg = check_and_record_otp_send(g_pend_scope)
-                    if not allowed:
-                        st.warning(limit_msg)
-                    else:
-                        try:
-                            new_otp = f"{secrets.randbelow(1000000):06d}"
-                            with st.spinner(f"Resending OTP to {g_pend_email}..."):
-                                send_otp_email(g_pend_email, f"Guide ERP {g_pend_erp}", new_otp)
-                            store_server_otp(
-                                g_pend_scope, hmac_otp(new_otp, f"GUIDE_{g_pend_erp}", g_pend_email)
-                            )
-                            st.success(f"✅ New OTP sent to **{g_pend_email}**.")
-                        except Exception as e:
-                            st.error(f"Could not resend OTP: {e}")
-
-                if g_verify_btn:
-                    if not g_entered_otp or len(g_entered_otp) != 6 or not g_entered_otp.isdigit():
-                        st.error("Please enter a valid 6-digit numeric OTP.")
-                    else:
-                        candidate = hmac_otp(g_entered_otp, f"GUIDE_{g_pend_erp}", g_pend_email)
-                        ok, err_msg = verify_server_otp(g_pend_scope, candidate)
-                        if ok:
-                            st.session_state["active_guide_erp"] = g_pend_erp
-                            st.session_state["active_guide_email"] = g_pend_email
-                            st.session_state["active_guide_name"] = g_pend_name
-                            st.session_state["guide_login_at"] = time.time()
-                            for k in [
-                                "guide_otp_pending_erp",
-                                "guide_otp_pending_email",
-                                "guide_otp_pending_name",
-                                "guide_otp_pending_scope",
-                            ]:
-                                st.session_state.pop(k, None)
-                            st.rerun()
-                        else:
-                            st.error(err_msg)
-
-        if active_guide_erp and active_guide_email:
-            if st.button("🚪 Logout from Guide Portal", key="guide_logout"):
-                clear_guide_auth_state()
-                st.rerun()
-            try:
-                ss = get_spreadsheet()
-                students_df = read_static_sheet(
-                    "Students",
-                    ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_ERP", "Guide_Name"),
-                )
-                guide_criteria_df = read_static_sheet(
-                    SHEET_GUIDE_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
-                )
-                submitted_guide_df = read_live_sheet(
-                    SHEET_SUBMITTED_GUIDE_MARKS, ("Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status")
-                )
-
-                st.success(
-                    f"✅ OTP Verified | Guide: **{active_guide_name or active_guide_email}** | ERP ID: **{active_guide_erp}** (`{active_guide_email}`)"
-                )
-
-                is_guide_locked = (
-                    not submitted_guide_df.empty
-                    and (submitted_guide_df["Guide_ERP"].apply(norm_erp) == norm_erp(active_guide_erp)).any()
-                )
-                if is_guide_locked:
-                    st.warning(
-                        "🔒 Guide marks have already been finalized and submitted. Contact Admin to unlock if edits are required."
-                    )
-
-                if students_df.empty:
-                    st.info("No students uploaded in Google Sheets yet.")
-                else:
-                    students_df["ERP_Norm"] = students_df.apply(
-                        lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
-                        axis=1,
-                    )
-                    guide_students = students_df[students_df["ERP_Norm"] == norm_erp(active_guide_erp)].copy()
-
-                    if guide_students.empty:
-                        st.info(f"No students are currently mapped to Guide ERP ID **{active_guide_erp}**.")
-                    elif guide_criteria_df.empty:
-                        st.warning(f"Guide evaluation criteria ('{SHEET_GUIDE_CRITERIA}' tab) have not been uploaded by Admin yet.")
-                    else:
-                        g_inhouse_headers = build_marks_headers_for_type(guide_criteria_df, TYPE_INHOUSE, is_guide=True)
-                        g_offcampus_headers = build_marks_headers_for_type(guide_criteria_df, TYPE_OFFCAMPUS, is_guide=True)
-
-                        g_marks_inhouse_df = read_live_sheet(SHEET_GUIDE_MARKS_INHOUSE, tuple(g_inhouse_headers))
-                        g_marks_offcampus_df = read_live_sheet(SHEET_GUIDE_MARKS_OFFCAMPUS, tuple(g_offcampus_headers))
-
-                        st.markdown(
-                            '<div class="section-card-teal"><h3>📝 Guided Students Evaluation Entry</h3></div>',
-                            unsafe_allow_html=True,
-                        )
-                        st.caption(
-                            f"Guide rubrics are loaded from '{SHEET_GUIDE_CRITERIA}' and automatically saved to '{MASTER_MARKS_SHEET}' under Label_N - Guide & Total - Guide."
-                        )
-
-                        g_saved_count = 0
-
-                        for idx, stu in guide_students.iterrows():
-                            reg_no = str(stu["Reg_No"]).strip().upper()
-                            stu_name = str(stu["Student_Name"]).strip()
-                            stu_panel = norm_panel(stu.get("Panel_No", ""))
-                            proj_title = str(stu["Project_Title"]).strip()
-                            stu_proj_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
-
-                            target_sheet_name = get_marks_sheet_name(stu_proj_type, is_guide=True)
-                            opposite_sheet_name = get_opposite_marks_sheet_name(stu_proj_type, is_guide=True)
-                            target_headers = (
-                                g_offcampus_headers
-                                if stu_proj_type == TYPE_OFFCAMPUS
-                                else g_inhouse_headers
-                            )
-                            target_marks_df = (
-                                g_marks_offcampus_df
-                                if stu_proj_type == TYPE_OFFCAMPUS
-                                else g_marks_inhouse_df
-                            )
-
-                            stu_criteria_df = get_criteria_for_type(guide_criteria_df, stu_proj_type)
-                            crit_records = stu_criteria_df.to_dict("records")
-                            num_cols = min(4, max(1, len(crit_records)))
-                            max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
-
-                            existing = target_marks_df[
-                                (target_marks_df["Reg_No"].astype(str).str.strip().str.upper() == reg_no)
-                                & (target_marks_df["Guide_ERP"].apply(norm_erp) == norm_erp(active_guide_erp))
-                            ]
-                            prev_row = existing.iloc[0].to_dict() if not existing.empty else {}
-                            prev_status = str(prev_row.get("Status", "")).upper()
-                            row_valid = is_valid_saved_record(prev_row, max_possible)
-                            if row_valid:
-                                g_saved_count += 1
-
-                            status_badge = (
-                                f"🟢 SAVED ({prev_row.get('Total_Marks', '')})"
-                                if row_valid and prev_status == "PRESENT"
-                                else ("🟠 ABSENT (AB)" if row_valid and prev_status == "AB" else "🟣 PENDING")
-                            )
-
-                            with st.expander(
-                                f"{status_badge}  |  Panel {stu_panel}  |  [{stu_proj_type}]  |  {reg_no} — {stu_name}  •  {proj_title[:45]}",
-                                expanded=not row_valid,
-                            ):
-                                pill_cls = (
-                                    "ptype-pill-offcampus"
-                                    if stu_proj_type == TYPE_OFFCAMPUS
-                                    else "ptype-pill-inhouse"
-                                )
-                                st.markdown(
-                                    f'<div class="{pill_cls}">📂 Guide Rubric ({esc(SHEET_GUIDE_CRITERIA)} • {esc(stu_proj_type)}): {len(crit_records)} Criteria • Max {max_possible:.1f} → {esc(MASTER_MARKS_SHEET)} [Guide]</div>',
-                                    unsafe_allow_html=True,
-                                )
-
-                                is_absent = st.checkbox(
-                                    "Mark Student Absent / Not Applicable (AB)",
-                                    value=(prev_status == "AB"),
-                                    key=f"g_ab_{reg_no}",
-                                    disabled=is_guide_locked,
-                                )
-
-                                with st.form(key=f"guide_eval_form_{reg_no}", border=False):
-                                    raw_entered_scores = {}
-                                    display_total = 0.0
-
-                                    for row_start in range(0, len(crit_records), num_cols):
-                                        row_items = crit_records[row_start : row_start + num_cols]
-                                        cols = st.columns(num_cols)
-                                        for col_idx, crow in enumerate(row_items):
-                                            c_idx = row_start + col_idx
-                                            cname = build_criterion_col_label(crow)
-                                            max_m = float(crow["Max_Marks"])
-                                            default_m = min(max(get_prev_criterion_score(prev_row, cname), 0.0), max_m)
-
-                                            with cols[col_idx]:
-                                                val = st.number_input(
-                                                    cname,
-                                                    min_value=0.0,
-                                                    max_value=max_m,
-                                                    value=default_m,
-                                                    step=0.5,
-                                                    key=f"gm_{reg_no}_{stu_proj_type}_{c_idx}",
-                                                    disabled=is_guide_locked or is_absent,
-                                                )
-                                            raw_entered_scores[cname] = val
-                                            if not is_absent:
-                                                display_total += val
-
-                                    g_remarks = st.text_input(
-                                        "Guide Remarks (Mandatory *)",
-                                        value=str(prev_row.get("Remarks", "")),
-                                        placeholder="Enter guide evaluation remarks (required)...",
-                                        key=f"g_rem_{reg_no}",
-                                        disabled=is_guide_locked,
-                                    )
-
-                                    if is_absent:
-                                        st.markdown(
-                                            '<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>',
-                                            unsafe_allow_html=True,
-                                        )
-                                    else:
-                                        st.markdown(
-                                            f'<div class="score-pill">🎯 Guide Total Score: <span>{display_total:.1f} / {max_possible:.1f}</span></div>',
-                                            unsafe_allow_html=True,
-                                        )
-
-                                    g_save_clicked = st.form_submit_button(
-                                        f"💾 Save Guide Marks for {reg_no}",
-                                        disabled=is_guide_locked,
-                                    )
-
-                                if g_save_clicked and not is_guide_locked:
-                                    clean_g_remarks = g_remarks.strip()
-                                    validated_scores, computed_total, val_errors = validate_and_compute_scores(
-                                        crit_records, raw_entered_scores, is_absent
-                                    )
-                                    if not clean_g_remarks:
-                                        st.error("Guide Remarks are mandatory. Please enter remarks before saving.")
-                                    elif val_errors:
-                                        st.error("Invalid marks detected:\n- " + "\n- ".join(val_errors))
-                                    else:
-                                        new_record = {
-                                            "Guide_ERP": norm_erp(active_guide_erp),
-                                            "Guide_Name": active_guide_name or str(stu.get("Guide_Name", "")).strip(),
-                                            "Panel_No": stu_panel,
-                                            "Reg_No": reg_no,
-                                            "Student_Name": stu_name,
-                                            "Project_Type": stu_proj_type,
-                                            "Status": "AB" if is_absent else "PRESENT",
-                                            **validated_scores,
-                                            "Total_Marks": computed_total,
-                                            "Remarks": clean_g_remarks,
-                                            "Updated_By": active_guide_email,
-                                            "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                        }
-                                        # 1. Save to the auto-created unified master sheet under Label_N - Guide
-                                        write_to_auto_master_sheet(
-                                            ss,
-                                            review_label="Guide",
-                                            reg_no=reg_no,
-                                            student_name=stu_name,
-                                            panel_no=stu_panel,
-                                            project_type=stu_proj_type,
-                                            status=new_record["Status"],
-                                            validated_scores=validated_scores,
-                                            computed_total=computed_total,
-                                            remarks=clean_g_remarks,
-                                        )
-                                        # 2. Save to working guide sheet for lock/export checks
-                                        upsert_record(
-                                            ss,
-                                            target_sheet_name,
-                                            target_headers,
-                                            "Reg_No",
-                                            reg_no,
-                                            new_record,
-                                        )
-                                        delete_record_by_key(ss, opposite_sheet_name, "Reg_No", reg_no)
-                                        append_audit(
-                                            ss,
-                                            "GUIDE_MARKS_SAVED",
-                                            active_guide_email,
-                                            stu_panel,
-                                            reg_no,
-                                            f"ERP={active_guide_erp}; Master={MASTER_MARKS_SHEET}; Status={new_record['Status']}; Total={new_record['Total_Marks']}",
-                                        )
-                                        st.success(
-                                            f"Saved Guide marks for {reg_no} ({stu_name}) into '{MASTER_MARKS_SHEET}'."
-                                        )
-                                        time.sleep(0.4)
-                                        st.rerun()
-
-                        g_total_count = len(guide_students)
-                        g_pct = int((g_saved_count / g_total_count) * 100) if g_total_count > 0 else 0
-                        st.markdown(
-                            f"""
-                            <div class="progress-banner">
-                                📊 Guide Evaluation Progress: {g_saved_count} / {g_total_count} valid student records saved ({g_pct}%)
-                                <div class="progress-track">
-                                    <div class="progress-fill" style="width: {g_pct}%;"></div>
-                                </div>
-                            </div>
-                            """,
-                            unsafe_allow_html=True,
-                        )
-
-                        if not is_guide_locked:
-                            if st.button(
-                                "✅ Final Submit & Lock Guide Marks",
-                                type="primary",
-                                disabled=(g_saved_count < len(guide_students)),
-                                key="guide_final_submit",
-                            ):
-                                fresh_gsub = _fetch_sheet_raw(
-                                    SHEET_SUBMITTED_GUIDE_MARKS,
-                                    ["Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status"],
-                                )
-                                if (
-                                    not fresh_gsub.empty
-                                    and (fresh_gsub["Guide_ERP"].apply(norm_erp) == norm_erp(active_guide_erp)).any()
-                                ):
-                                    st.error("Your guide marks have already been submitted. Refresh the page.")
-                                    st.stop()
-
-                                all_g_ok, missing_g_regs = verify_all_guide_students_saved(
-                                    guide_students,
-                                    active_guide_erp,
-                                    guide_criteria_df,
-                                    g_inhouse_headers,
-                                    g_offcampus_headers,
-                                )
-                                if not all_g_ok:
-                                    st.error(
-                                        "Cannot lock guide marks yet. Valid guide marks & remarks are missing in Google Sheets for: "
-                                        + ", ".join(missing_g_regs)
-                                    )
-                                    st.stop()
-
-                                submit_record = {
-                                    "Guide_ERP": norm_erp(active_guide_erp),
-                                    "Guide_Name": active_guide_name,
-                                    "Submitted_By": active_guide_email,
-                                    "Submitted_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                    "Status": "SUBMITTED",
-                                }
-                                upsert_record(
-                                    ss,
-                                    SHEET_SUBMITTED_GUIDE_MARKS,
-                                    ["Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status"],
-                                    "Guide_ERP",
-                                    norm_erp(active_guide_erp),
-                                    submit_record,
-                                )
-                                append_audit(
-                                    ss,
-                                    "GUIDE_MARKS_SUBMITTED",
-                                    active_guide_email,
-                                    "",
-                                    "",
-                                    f"Guide ERP {active_guide_erp} final submission verified ({len(guide_students)} students)",
-                                )
-                                st.success("Your guide marks have been locked and submitted to Admin!")
-                                st.rerun()
-            except Exception as e:
-                st.error(f"Connection error: {e}")
-
-# ---------------------------------------------------------
-# 7. TAB 3: ADMIN SETUP, PREVIEW, ONE-CLICK EMAILS & MASTER EXPORT
-# ---------------------------------------------------------
-with tab_admin:
-    st.markdown(
-        '<div class="section-card"><h3>🔐 Administrator Authentication</h3></div>',
-        unsafe_allow_html=True,
+    tbl = doc.add_table(rows=1 + len(df), cols=6)
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl.autofit = False
+    _docx_style_table(tbl, widths)
+
+    for c_idx, h in enumerate(headers):
+        _docx_format_cell(tbl.rows[0].cells[c_idx], h, font_size=7.6, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex=hdr_hex)
+
+    for r_idx, row in df.iterrows():
+        bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
+        vals = [
+            str(row["S.NO"]),
+            str(row["ERP ID"]),
+            str(row["NAME"]),
+            str(row["PANEL COUNT"]),
+            str(row["PANEL NUMBER"]),
+            str(row["TOTAL STUDENTS"]),
+        ]
+        for c_idx, (val, al) in enumerate(zip(vals, aligns)):
+            _docx_format_cell(tbl.rows[r_idx + 1].cells[c_idx], val, font_size=7.8, align=al, bg_hex=bg)
+
+
+def _create_styled_docx(logo_img: Image.Image, semester: str, exam_title: str, subtitle_tag: str = "") -> Document:
+    doc = Document()
+    section = doc.sections[0]
+    section.page_width = Inches(8.27)
+    section.page_height = Inches(11.69)
+    section.top_margin = Inches(0.45)
+    section.bottom_margin = Inches(0.45)
+    section.left_margin = Inches(0.45)
+    section.right_margin = Inches(0.45)
+    section.header_distance = Inches(0.25)
+
+    header = section.header
+    p_logo = header.paragraphs[0]
+    p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_logo.paragraph_format.space_before = Pt(0)
+    p_logo.paragraph_format.space_after = Pt(2)
+    img_stream = io.BytesIO()
+    logo_img.save(img_stream, format="PNG")
+    img_stream.seek(0)
+    p_logo.add_run().add_picture(img_stream, width=Inches(2.4))
+
+    lines = [
+        ("School of Computer Science Engineering and Information Systems (SCORE)", 10.5, True, (40, 40, 40)),
+        (semester, 9.5, False, (40, 40, 40)),
+        (exam_title, 10.5, True, (40, 40, 40)),
+    ]
+    if subtitle_tag:
+        lines.append((subtitle_tag, 9.5, True, (30, 58, 138)))
+
+    for txt, sz, is_bold, col in lines:
+        p = header.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(1.5)
+        r = p.add_run(txt)
+        r.font.name = "Calibri"
+        r.font.size = Pt(sz)
+        r.bold = is_bold
+        r.font.color.rgb = RGBColor(*col)
+    return doc
+
+
+def export_summary_docx(
+    panels: list[dict],
+    summary_df: pd.DataFrame,
+    ext_session_df: pd.DataFrame,
+    ext_balance_df: pd.DataFrame,
+    room_summary_df: pd.DataFrame,
+    internal_summary_df: pd.DataFrame,
+    external_summary_df: pd.DataFrame,
+    total_projects: int,
+    total_faculty: int,
+    total_rooms: int,
+    logo_img: Image.Image,
+    semester: str,
+    exam_title: str,
+    output_path: str,
+):
+    inhouse_cnt = sum(len(p["projects"]) for p in panels if p["project_type"] == "In-House")
+    offcampus_cnt = sum(len(p["projects"]) for p in panels if p["project_type"] == "Off-Campus Internship")
+    pg_cnt = sum(len(p["projects"]) for p in panels if get_programme_level(p["programme"]) == "PG")
+    ug_cnt = sum(len(p["projects"]) for p in panels if get_programme_level(p["programme"]) == "UG")
+
+    doc = _create_styled_docx(logo_img, semester, exam_title, "ADMINISTRATIVE PROGRAMME, EXTERNAL SESSION (UG/PG) & BALANCED LOAD SUMMARY")
+
+    banner_tbl = doc.add_table(rows=1, cols=1)
+    banner_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    banner_tbl.autofit = False
+    _docx_style_table(banner_tbl, [Inches(7.37)], "1E3A8A")
+    _docx_format_cell(
+        banner_tbl.cell(0, 0),
+        f"TOTAL: {total_projects} STUDENTS (UG: {ug_cnt} | PG: {pg_cnt} | In-House: {inhouse_cnt} | Off-Campus: {offcampus_cnt})  |  "
+        f"{len(panels)} PANELS  |  {total_rooms} ROOMS",
+        font_size=8.6,
+        bold=True,
+        color_rgb=(255, 255, 255),
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        bg_hex="1E3A8A",
     )
 
-    if st.session_state.get("admin_logged_in") and time.time() - st.session_state.get("admin_login_at", time.time()) > 3600:
-        st.session_state["admin_logged_in"] = False
-        st.warning("Administrator session expired after 60 minutes. Please log in again.")
+    doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
-    if st.session_state.get("admin_logged_in", False):
-        if st.button("🚪 Admin Logout", key="admin_logout"):
-            st.session_state["admin_logged_in"] = False
-            st.session_state.pop("admin_login_at", None)
-            st.session_state.pop("pending_upload_preview", None)
-            st.rerun()
+    col_widths = [Inches(0.46), Inches(0.68), Inches(0.88), Inches(1.12), Inches(0.80), Inches(1.48), Inches(1.49), Inches(0.46)]
+    headers = ["Panel", "Prog.", "Project Type", "Date & Session", "Venue", "External Examiner", "Panel In-charge", "Stud."]
 
-    if not st.session_state.get("admin_logged_in", False):
-        a_col1, a_col2, a_col3 = st.columns([2, 2, 1])
-        with a_col1:
-            admin_u = st.text_input("Admin Username", key="adm_u")
-        with a_col2:
-            admin_p = st.text_input("Admin Password", type="password", key="adm_p")
-        with a_col3:
-            st.write("")
-            st.write("")
-            if st.button("🔓 Login", type="primary", use_container_width=True, key="admin_login_btn"):
-                locked_out, lock_msg = check_admin_lockout(admin_u)
-                if locked_out:
-                    st.error(lock_msg)
-                else:
-                    configured_user = st.secrets.get("ADMIN_USER", "")
-                    configured_pass = st.secrets.get("ADMIN_PASS", "")
-                    if not configured_user or not configured_pass:
-                        st.error("Admin credentials are not configured in Streamlit secrets. Set ADMIN_USER and ADMIN_PASS.")
-                    elif (
-                        hmac.compare_digest(admin_u, configured_user)
-                        and hmac.compare_digest(
-                            hashlib.sha256(admin_p.encode("utf-8")).digest(),
-                            hashlib.sha256(configured_pass.encode("utf-8")).digest(),
-                        )
-                    ):
-                        clear_admin_failures(admin_u)
-                        st.session_state["admin_logged_in"] = True
-                        st.session_state["admin_user_saved"] = admin_u
-                        st.session_state["admin_login_at"] = time.time()
-                        st.rerun()
-                    else:
-                        rem = record_admin_failure(admin_u)
-                        if rem == 0:
-                            st.error("Too many failed administrator attempts. Account locked for 5 minutes.")
-                        else:
-                            st.error(f"Invalid administrator credentials. {rem} attempt(s) remaining before lockout.")
-    else:
-        try:
-            ss = get_spreadsheet()
-            admin_actor = st.session_state.get("admin_user_saved", "admin")
-            st.success("✅ Admin authenticated and connected to Google Sheets.")
+    sum_tbl = doc.add_table(rows=1 + len(summary_df), cols=8)
+    sum_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    sum_tbl.autofit = False
+    _docx_style_table(sum_tbl, col_widths)
 
-            # ---------------------------------------------------------
-            # ADMIN CONTROL: ACTIVE REVIEW PHASE SWITCHER
-            # ---------------------------------------------------------
-            st.markdown(
-                '<div class="section-card"><h3>🔁 Active Review Phase Control</h3></div>',
-                unsafe_allow_html=True,
-            )
-            current_review = get_active_review()
-            r_col1, r_col2 = st.columns([3, 1])
-            with r_col1:
-                selected_review = st.selectbox(
-                    f"Select Active Review Phase (currently writing to '{MASTER_MARKS_SHEET}')",
-                    REVIEW_PHASES,
-                    index=REVIEW_PHASES.index(current_review),
-                    key="admin_review_selector",
-                )
-            with r_col2:
-                st.write("")
-                st.write("")
-                if st.button(
-                    "💾 Apply Review Phase",
-                    type="primary",
-                    use_container_width=True,
-                    disabled=(selected_review == current_review),
-                    key="admin_apply_review_btn",
-                ):
-                    set_active_review(ss, selected_review, admin_actor)
-                    append_audit(ss, "REVIEW_PHASE_CHANGED", admin_actor, "", "", f"{current_review} -> {selected_review}")
-                    st.cache_data.clear()
-                    st.success(f"Active review phase switched to **{selected_review}**.")
-                    st.rerun()
+    for c_idx, h in enumerate(headers):
+        _docx_format_cell(sum_tbl.rows[0].cells[c_idx], h, font_size=7.6, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex="DBEAFE")
 
-            # ---------------------------------------------------------
-            # ADMIN CONTROL: ENABLE / DISABLE GUIDE MARK ENTRY PORTAL
-            # ---------------------------------------------------------
-            st.markdown(
-                '<div class="section-card"><h3>🎛️ Guide Mark Entry Access Control</h3></div>',
-                unsafe_allow_html=True,
-            )
-            current_guide_enabled = is_guide_entry_enabled()
-            g_ctrl_col1, g_ctrl_col2 = st.columns([3, 1])
-            with g_ctrl_col1:
-                if current_guide_enabled:
-                    st.success("🟢 **Guide Mark Entry Status: ENABLED** — Project guides can log in via OTP and submit marks.")
-                else:
-                    st.warning("🔴 **Guide Mark Entry Status: DISABLED** — Guide Mark Entry is locked until you click Enable.")
-            with g_ctrl_col2:
-                if current_guide_enabled:
-                    if st.button("🔴 Disable Guide Mark Entry", use_container_width=True, key="admin_disable_guide_btn"):
-                        set_guide_entry_enabled(ss, False, admin_actor)
-                        append_audit(ss, "GUIDE_ENTRY_DISABLED", admin_actor, "", "", "Admin disabled Guide Mark Entry")
-                        st.cache_data.clear()
-                        st.rerun()
-                else:
-                    if st.button("🟢 Enable Guide Mark Entry", type="primary", use_container_width=True, key="admin_enable_guide_btn"):
-                        set_guide_entry_enabled(ss, True, admin_actor)
-                        append_audit(ss, "GUIDE_ENTRY_ENABLED", admin_actor, "", "", "Admin enabled Guide Mark Entry")
-                        st.cache_data.clear()
-                        st.rerun()
+    aligns = [
+        WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER,
+    ]
+    for r_idx, r in summary_df.iterrows():
+        bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
+        sess_prefix = f"{r['Session']}: " if r.get("Session") else ""
+        vals = [
+            f"P-{r['Panel_No']}", str(r["Programme"]), str(r["Project_Type"]),
+            f"{r['Exam_Date']}\n{sess_prefix}{r['Exam_Time']}", f"{r['Venue']}",
+            str(r["External_Examiner"]), str(r["Panel_Incharge"]), str(r["Number_of_Projects_Assigned"]),
+        ]
+        for c_idx, (val, al) in enumerate(zip(vals, aligns)):
+            _docx_format_cell(sum_tbl.rows[r_idx + 1].cells[c_idx], val, font_size=7.4, align=al, bg_hex=bg)
 
-            st.markdown(
-                '<div class="section-card-amber"><h3>📂 Schedule &amp; Criteria Configuration (Preview Before Saving)</h3></div>',
-                unsafe_allow_html=True,
-            )
+    doc.add_paragraph().paragraph_format.space_before = Pt(6)
 
-            u_col1, u_col2 = st.columns(2)
-            with u_col1:
-                pdf_file = st.file_uploader("1. Upload Panel Schedule PDF", type=["pdf"])
-            with u_col2:
-                crit_file = st.file_uploader(
-                    "2. Upload Criteria Excel (Sheets: 'In-House', 'Off-Campus Internship', and 'Guide')",
-                    type=["xlsx", "xls"],
-                )
+    ext_banner = doc.add_table(rows=1, cols=1)
+    ext_banner.alignment = WD_TABLE_ALIGNMENT.CENTER
+    ext_banner.autofit = False
+    _docx_style_table(ext_banner, [Inches(7.37)], "581C87")
+    _docx_format_cell(
+        ext_banner.cell(0, 0),
+        "EXTERNAL EXAMINER DATE & SESSION-WISE SUMMARY (UG / PG & STUDENTS ALLOTTED)",
+        font_size=9.0,
+        bold=True,
+        color_rgb=(255, 255, 255),
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        bg_hex="581C87",
+    )
 
-            act_col1, act_col2 = st.columns([2, 1])
-            with act_col1:
-                preview_btn = st.button(
-                    "🔍 Step 1: Parse & Preview Schedule + Criteria",
-                    type="primary",
-                    use_container_width=True,
-                )
-            with act_col2:
-                reset_btn = st.button(
-                    "🗑️ Reset / Clear All Google Sheet Tabs",
-                    use_container_width=True,
-                )
+    ext_widths = [Inches(0.90), Inches(1.45), Inches(2.05), Inches(0.62), Inches(1.60), Inches(0.75)]
+    ext_headers = ["Date", "Session & Time", "External Examiner", "UG / PG", "Panel & Programme", "Students"]
+    ext_tbl = doc.add_table(rows=1 + len(ext_session_df), cols=6)
+    ext_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    ext_tbl.autofit = False
+    _docx_style_table(ext_tbl, ext_widths)
 
-            if reset_btn:
-                st.session_state["reset_confirmation_required"] = True
-                st.session_state["reset_backup_bytes"] = make_backup_workbook(ss)
+    for c_idx, h in enumerate(ext_headers):
+        _docx_format_cell(ext_tbl.rows[0].cells[c_idx], h, font_size=7.8, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex="F3E8FF")
 
-            if st.session_state.get("reset_confirmation_required"):
-                st.error("DANGER: This permanently clears all evaluation data and configuration tabs.")
-                st.download_button(
-                    "⬇️ Download complete backup before reset",
-                    data=st.session_state.get("reset_backup_bytes", b""),
-                    file_name=f"VIT_SCORE_Backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                )
-                confirm_reset = st.checkbox(
-                    "I have downloaded the backup and understand that all listed tabs will be cleared.",
-                    key="confirm_full_reset",
-                )
-                c_yes, c_no = st.columns(2)
-                with c_yes:
-                    if st.button("⚠️ Confirm permanent reset", type="primary", disabled=not confirm_reset):
-                        for tname in [
-                            "Panels",
-                            "Students",
-                            SHEET_PANEL_CRITERIA,
-                            SHEET_GUIDE_CRITERIA,
-                            SHEET_PORTAL_SETTINGS,
-                            MASTER_MARKS_SHEET,
-                            SHEET_MARKS_INHOUSE,
-                            SHEET_MARKS_OFFCAMPUS,
-                            SHEET_GUIDE_MARKS_INHOUSE,
-                            SHEET_GUIDE_MARKS_OFFCAMPUS,
-                            "Submitted_Marks",
-                            SHEET_SUBMITTED_GUIDE_MARKS,
-                            "Audit_Log",
-                        ]:
-                            try:
-                                run_with_retry(lambda n=tname: ss.worksheet(n).clear())
-                            except WorksheetNotFound:
-                                pass
-                        st.cache_data.clear()
-                        st.session_state.pop("reset_confirmation_required", None)
-                        st.session_state.pop("reset_backup_bytes", None)
-                        st.session_state.pop("confirm_full_reset", None)
-                        st.session_state.pop("pending_upload_preview", None)
-                        st.success("All selected tabs cleared after backup confirmation.")
-                        st.rerun()
-                with c_no:
-                    if st.button("Cancel reset"):
-                        st.session_state.pop("reset_confirmation_required", None)
-                        st.session_state.pop("reset_backup_bytes", None)
-                        st.rerun()
+    ext_aligns = [
+        WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.LEFT,
+        WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER,
+    ]
+    for r_idx, er in ext_session_df.iterrows():
+        bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
+        vals = [
+            str(er["Exam_Date"]),
+            str(er["Session_Time"]),
+            str(er["External_Examiner"]),
+            str(er["Level"]),
+            str(er["Panel_Programme"]),
+            str(er["Students_Allotted"]),
+        ]
+        for c_idx, (val, al) in enumerate(zip(vals, ext_aligns)):
+            _docx_format_cell(ext_tbl.rows[r_idx + 1].cells[c_idx], val, font_size=7.6, align=al, bg_hex=bg)
 
-            if preview_btn:
-                if pdf_file is None or crit_file is None:
-                    st.warning("Please upload both the Panel Schedule PDF and the Evaluation Criteria Excel file.")
-                else:
-                    try:
-                        with st.spinner("Parsing uploaded files, validating records, and preparing safety backup..."):
-                            panels_df_p, students_df_p = parse_schedule_pdf(pdf_file.read())
-                            panel_criteria_p, guide_criteria_p = parse_criteria_file(crit_file)
+    doc.add_paragraph().paragraph_format.space_before = Pt(6)
 
-                            inhouse_crit = get_criteria_for_type(panel_criteria_p, TYPE_INHOUSE)
-                            offcampus_crit = get_criteria_for_type(panel_criteria_p, TYPE_OFFCAMPUS)
+    bal_banner = doc.add_table(rows=1, cols=1)
+    bal_banner.alignment = WD_TABLE_ALIGNMENT.CENTER
+    bal_banner.autofit = False
+    _docx_style_table(bal_banner, [Inches(7.37)], "7E22CE")
+    _docx_format_cell(
+        bal_banner.cell(0, 0),
+        "EXTERNAL EXAMINER BALANCED STUDENT LOAD SUMMARY",
+        font_size=9.0,
+        bold=True,
+        color_rgb=(255, 255, 255),
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        bg_hex="7E22CE",
+    )
 
-                            if panels_df_p.empty or students_df_p.empty or inhouse_crit.empty or offcampus_crit.empty:
-                                st.error(
-                                    "Validation failed: ensure the PDF has panels/students and BOTH criteria sheets "
-                                    "('In-House' and 'Off-Campus Internship') contain valid criteria rows."
-                                )
-                                st.stop()
-                            if students_df_p["Reg_No"].astype(str).str.strip().duplicated().any():
-                                st.error("Validation failed: duplicate Register Numbers were detected in the parsed student list.")
-                                st.stop()
-                            for ptype_label, sub_crit in ((TYPE_INHOUSE, inhouse_crit), (TYPE_OFFCAMPUS, offcampus_crit)):
-                                if sub_crit["Criterion_Name"].astype(str).str.strip().duplicated().any():
-                                    st.error(f"Validation failed: criterion names inside '{ptype_label}' sheet must be unique.")
-                                    st.stop()
-                            for g_ptype, g_sub in guide_criteria_p.groupby("Project_Type"):
-                                if g_sub["Criterion_Name"].astype(str).str.strip().duplicated().any():
-                                    st.error(f"Validation failed: criterion names inside Guide ({g_ptype}) sheet must be unique.")
-                                    st.stop()
+    bal_widths = [Inches(2.10), Inches(0.70), Inches(1.10), Inches(2.55), Inches(0.92)]
+    bal_headers = ["External Examiner", "Sessions", "UG / PG Split", "Session Breakdown (Students)", "Total Students"]
+    bal_tbl = doc.add_table(rows=1 + len(ext_balance_df), cols=5)
+    bal_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    bal_tbl.autofit = False
+    _docx_style_table(bal_tbl, bal_widths)
 
-                            backup_bytes = make_backup_workbook(ss)
-                            st.session_state["pending_upload_preview"] = {
-                                "panels_df": panels_df_p,
-                                "students_df": students_df_p,
-                                "panel_criteria_df": panel_criteria_p,
-                                "guide_criteria_df": guide_criteria_p,
-                                "backup_bytes": backup_bytes,
-                                "parsed_at": datetime.now().strftime("%Y%m%d_%H%M%S"),
-                            }
-                            st.success(
-                                "✅ Files parsed & validated! Review the extracted preview below before saving to Google Sheets."
-                            )
-                    except Exception as parse_err:
-                        st.error(f"Parsing / validation failed: {parse_err}")
+    for c_idx, h in enumerate(bal_headers):
+        _docx_format_cell(bal_tbl.rows[0].cells[c_idx], h, font_size=7.8, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex="EDE9FE")
 
-            preview_data = st.session_state.get("pending_upload_preview")
-            if preview_data:
-                p_panels = preview_data["panels_df"]
-                p_students = preview_data["students_df"]
-                p_crit = preview_data["panel_criteria_df"]
-                p_gcrit = preview_data["guide_criteria_df"]
+    bal_aligns = [
+        WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER,
+    ]
+    for r_idx, br in ext_balance_df.iterrows():
+        bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
+        vals = [
+            str(br["External_Examiner"]),
+            str(br["Sessions"]),
+            str(br["UG_PG_Split"]),
+            str(br["Session_Breakdown"]),
+            str(br["Total_Students"]),
+        ]
+        for c_idx, (val, al) in enumerate(zip(vals, bal_aligns)):
+            _docx_format_cell(bal_tbl.rows[r_idx + 1].cells[c_idx], val, font_size=7.6, align=al, bg_hex=bg)
 
-                st.info(
-                    f"👀 **Parsed Preview Ready:** {len(p_panels)} Panels | {len(p_students)} Students | "
-                    f"{len(p_crit)} Panel Criteria | {len(p_gcrit)} Guide Criteria"
-                )
-                pv1, pv2, pv3, pv4 = st.tabs(
-                    ["Panels Preview", "Students Preview", "Panel Criteria", "Guide Criteria"]
-                )
-                with pv1:
-                    st.dataframe(p_panels, use_container_width=True, hide_index=True)
-                with pv2:
-                    st.dataframe(p_students, use_container_width=True, hide_index=True)
-                with pv3:
-                    st.dataframe(p_crit, use_container_width=True, hide_index=True)
-                with pv4:
-                    st.dataframe(p_gcrit, use_container_width=True, hide_index=True)
+    doc.add_paragraph().paragraph_format.space_before = Pt(6)
 
-                st.download_button(
-                    "⬇️ Download Pre-Upload Safety Backup (.xlsx)",
-                    data=preview_data["backup_bytes"],
-                    file_name=f"VIT_SCORE_PreUpload_Backup_{preview_data['parsed_at']}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                )
+    r_banner = doc.add_table(rows=1, cols=1)
+    r_banner.alignment = WD_TABLE_ALIGNMENT.CENTER
+    r_banner.autofit = False
+    _docx_style_table(r_banner, [Inches(7.37)], "0F766E")
+    _docx_format_cell(r_banner.cell(0, 0), "ROOM / VENUE-WISE PANEL DISTRIBUTION SUMMARY", font_size=9.2, bold=True, color_rgb=(255, 255, 255), align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex="0F766E")
 
-                reset_marks_on_upload = st.checkbox(
-                    "⚠️ Clear working marks & submission locks to start a new review (All_Marks_Master is ALWAYS preserved)",
-                    value=False,
-                    key="reset_marks_on_upload",
-                )
-                confirm_wipe_marks = True
-                if reset_marks_on_upload:
-                    st.warning(
-                        "Checking this clears Marks_InHouse, Marks_OffCampus, Guide_Marks_InHouse, "
-                        "Guide_Marks_OffCampus, Submitted_Marks, and Submitted_Guide_Marks. "
-                        f"Your unified '{MASTER_MARKS_SHEET}' sheet will NOT be cleared."
-                    )
-                    confirm_wipe_marks = st.checkbox(
-                        "I confirm clearing the working mark sheets & locks for the new review.",
-                        value=False,
-                        key="confirm_wipe_marks_on_upload",
-                    )
+    r_widths = [Inches(1.45), Inches(0.95), Inches(3.82), Inches(1.15)]
+    r_headers = ["Room / Venue", "Sessions", "Assigned Panels (Date)", "Total Students"]
+    r_tbl = doc.add_table(rows=1 + len(room_summary_df), cols=4)
+    r_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    r_tbl.autofit = False
+    _docx_style_table(r_tbl, r_widths)
 
-                sv_c1, sv_c2 = st.columns([2, 1])
-                with sv_c1:
-                    commit_upload_btn = st.button(
-                        "💾 Step 2: Confirm & Save Parsed Data to Google Sheets",
-                        type="primary",
-                        disabled=not confirm_wipe_marks,
-                        use_container_width=True,
-                        key="confirm_commit_upload_btn",
-                    )
-                with sv_c2:
-                    if st.button("❌ Discard Preview", use_container_width=True, key="discard_preview_btn"):
-                        st.session_state.pop("pending_upload_preview", None)
-                        st.rerun()
+    for c_idx, h in enumerate(r_headers):
+        _docx_format_cell(r_tbl.rows[0].cells[c_idx], h, font_size=8.3, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex="CCFBF1")
 
-                if commit_upload_btn:
-                    completed_tabs = []
-                    try:
-                        with st.spinner("Writing validated configuration to Google Sheets..."):
-                            inhouse_headers = build_marks_headers_for_type(p_crit, TYPE_INHOUSE, is_guide=False)
-                            offcampus_headers = build_marks_headers_for_type(p_crit, TYPE_OFFCAMPUS, is_guide=False)
-                            g_inhouse_headers = build_marks_headers_for_type(p_gcrit, TYPE_INHOUSE, is_guide=True)
-                            g_offcampus_headers = build_marks_headers_for_type(p_gcrit, TYPE_OFFCAMPUS, is_guide=True)
-                            submitted_headers = ["Panel_No", "Submitted_By", "Submitted_At", "Status"]
-                            g_submitted_headers = ["Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status"]
+    r_aligns = [WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.CENTER]
+    for r_idx, rr in room_summary_df.iterrows():
+        bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
+        vals = [str(rr["Venue"]), str(rr["Panels_Count"]), str(rr["Panels_List"]), str(rr["Total_Projects"])]
+        for c_idx, (val, al) in enumerate(zip(vals, r_aligns)):
+            _docx_format_cell(r_tbl.rows[r_idx + 1].cells[c_idx], val, font_size=7.8, align=al, bg_hex=bg)
 
-                            write_plan = [
-                                ("Panels", p_panels),
-                                ("Students", p_students),
-                                (SHEET_PANEL_CRITERIA, p_crit),
-                                (SHEET_GUIDE_CRITERIA, p_gcrit),
-                            ]
-                            if reset_marks_on_upload:
-                                write_plan.extend(
-                                    [
-                                        (SHEET_MARKS_INHOUSE, pd.DataFrame(columns=inhouse_headers)),
-                                        (SHEET_MARKS_OFFCAMPUS, pd.DataFrame(columns=offcampus_headers)),
-                                        (SHEET_GUIDE_MARKS_INHOUSE, pd.DataFrame(columns=g_inhouse_headers)),
-                                        (SHEET_GUIDE_MARKS_OFFCAMPUS, pd.DataFrame(columns=g_offcampus_headers)),
-                                        ("Submitted_Marks", pd.DataFrame(columns=submitted_headers)),
-                                        (SHEET_SUBMITTED_GUIDE_MARKS, pd.DataFrame(columns=g_submitted_headers)),
-                                    ]
-                                )
+    _docx_add_examiner_summary_table(
+        doc,
+        "INTERNAL EXAMINER SUMMARY (PANEL IN-CHARGE)",
+        internal_summary_df,
+        banner_hex="1E3A8A",
+        hdr_hex="DBEAFE",
+    )
+    _docx_add_examiner_summary_table(
+        doc,
+        "EXTERNAL EXAMINER SUMMARY",
+        external_summary_df,
+        banner_hex="581C87",
+        hdr_hex="F3E8FF",
+    )
 
-                            for tab_name, df_payload in write_plan:
-                                overwrite_sheet_df(ss, tab_name, df_payload)
-                                completed_tabs.append(tab_name)
+    doc.save(output_path)
 
-                            get_or_create_worksheet(ss, "Guides", ["Guide_ERP", "Guide_Name", "Guide_Email"])
-                            get_or_create_worksheet(ss, MASTER_MARKS_SHEET, _build_default_master_headers(4))
 
-                            if reset_marks_on_upload:
-                                set_guide_entry_enabled(ss, False, admin_actor)
-                            else:
-                                get_or_create_worksheet(ss, SHEET_MARKS_INHOUSE, inhouse_headers)
-                                get_or_create_worksheet(ss, SHEET_MARKS_OFFCAMPUS, offcampus_headers)
-                                get_or_create_worksheet(ss, SHEET_GUIDE_MARKS_INHOUSE, g_inhouse_headers)
-                                get_or_create_worksheet(ss, SHEET_GUIDE_MARKS_OFFCAMPUS, g_offcampus_headers)
-                                get_or_create_worksheet(ss, "Submitted_Marks", submitted_headers)
-                                get_or_create_worksheet(ss, SHEET_SUBMITTED_GUIDE_MARKS, g_submitted_headers)
+def export_schedule_docx(panels: list[dict], logo_img: Image.Image, semester: str, exam_title: str, output_path: str):
+    doc = _create_styled_docx(logo_img, semester, exam_title)
+    col_widths = [Inches(0.40), Inches(0.90), Inches(1.15), Inches(2.02), Inches(0.85), Inches(0.85), Inches(1.20)]
+    headers = ["S.NO", "REGISTER NO", "STUDENT NAME", "PROJECT TITLE", "PROJECT TYPE", "DOMAIN", "GUIDE NAME"]
 
-                            append_audit(
-                                ss,
-                                "MASTER_DATA_UPLOADED",
-                                admin_actor,
-                                "",
-                                "",
-                                f"Panels={len(p_panels)}, Students={len(p_students)}, "
-                                f"PanelCriteria={len(p_crit)}, GuideCriteria={len(p_gcrit)}, "
-                                f"FreshMarkSheets={reset_marks_on_upload}",
-                            )
+    for p_idx, panel in enumerate(panels):
+        if p_idx > 0:
+            doc.add_page_break()
 
-                        st.session_state.pop("pending_upload_preview", None)
-                        st.success(
-                            f"✅ Saved {len(p_panels)} Panels, {len(p_students)} Students, "
-                            f"{len(p_crit)} Panel Criteria, and {len(p_gcrit)} Guide Criteria!"
-                        )
-                        st.rerun()
-                    except Exception as write_err:
-                        st.error(
-                            f"⚠️ Partial upload error: {write_err}\n\n"
-                            f"Tabs already written: {', '.join(completed_tabs) or 'None'}. "
-                            "Your pre-upload safety backup remains available above."
-                        )
+        lvl = get_programme_level(panel["programme"])
+        sess_tag = f"{panel['session_name']} | " if panel.get("session_name") else ""
+        banner_hex = "0F766E" if panel["project_type"] == "Off-Campus Internship" else "1E3A8A"
+        info_tbl = doc.add_table(rows=2, cols=1)
+        info_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        info_tbl.autofit = False
+        _docx_style_table(info_tbl, [Inches(7.37)], banner_hex)
 
-            st.markdown(
-                '<div class="section-card-teal"><h3>📊 Master Exports, Panel &amp; Guide Control</h3></div>',
-                unsafe_allow_html=True,
-            )
+        _docx_format_cell(
+            info_tbl.cell(0, 0),
+            f"PROGRAMME: {panel['programme']} ({lvl}) | {panel['project_type']} | "
+            f"DATE: {panel['exam_date']} | {sess_tag}{panel['exam_time']} | "
+            f"VENUE: {panel['venue']}",
+            font_size=7.8,
+            bold=True,
+            align=WD_ALIGN_PARAGRAPH.CENTER,
+            bg_hex="E6EEF8",
+        )
+        _docx_format_cell(
+            info_tbl.cell(1, 0),
+            f"PANEL {panel['panel_no']} ({panel['programme']} [{lvl}] - {panel['project_type']})  |  Students Allotted: {len(panel['projects'])}\n"
+            f"External Examiner: {panel['ie_name']}\n"
+            f"Panel In-charge: {panel['pi_name']}",
+            font_size=9.0,
+            bold=True,
+            color_rgb=(255, 255, 255),
+            align=WD_ALIGN_PARAGRAPH.LEFT,
+            bg_hex=banner_hex,
+        )
 
-            panels_df = read_static_sheet(
-                "Panels", ("Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot")
-            )
-            criteria_master = read_static_sheet(
-                SHEET_PANEL_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
-            )
-            guide_criteria_master = read_static_sheet(
-                SHEET_GUIDE_CRITERIA, ("Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks")
-            )
-            submitted_df = read_live_sheet(
-                "Submitted_Marks", ("Panel_No", "Submitted_By", "Submitted_At", "Status")
-            )
-            submitted_guide_admin_df = read_live_sheet(
-                SHEET_SUBMITTED_GUIDE_MARKS, ("Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status")
-            )
+        doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
-            inhouse_headers_admin = (
-                build_marks_headers_for_type(criteria_master, TYPE_INHOUSE, is_guide=False)
-                if not criteria_master.empty
-                else ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
-            )
-            offcampus_headers_admin = (
-                build_marks_headers_for_type(criteria_master, TYPE_OFFCAMPUS, is_guide=False)
-                if not criteria_master.empty
-                else ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
-            )
-            g_inhouse_headers_admin = (
-                build_marks_headers_for_type(guide_criteria_master, TYPE_INHOUSE, is_guide=True)
-                if not guide_criteria_master.empty
-                else ["Guide_ERP", "Guide_Name", "Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
-            )
-            g_offcampus_headers_admin = (
-                build_marks_headers_for_type(guide_criteria_master, TYPE_OFFCAMPUS, is_guide=True)
-                if not guide_criteria_master.empty
-                else ["Guide_ERP", "Guide_Name", "Panel_No", "Reg_No", "Student_Name", "Project_Type", "Status", "Total_Marks", "Remarks"]
-            )
+        proj_tbl = doc.add_table(rows=1 + len(panel["projects"]), cols=7)
+        proj_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        proj_tbl.autofit = False
+        _docx_style_table(proj_tbl, col_widths)
 
-            all_master_df = read_live_sheet(MASTER_MARKS_SHEET, tuple(_build_default_master_headers(4)))
-            marks_inhouse_admin = read_live_sheet(SHEET_MARKS_INHOUSE, tuple(inhouse_headers_admin))
-            marks_offcampus_admin = read_live_sheet(SHEET_MARKS_OFFCAMPUS, tuple(offcampus_headers_admin))
-            g_marks_inhouse_admin = read_live_sheet(SHEET_GUIDE_MARKS_INHOUSE, tuple(g_inhouse_headers_admin))
-            g_marks_offcampus_admin = read_live_sheet(SHEET_GUIDE_MARKS_OFFCAMPUS, tuple(g_offcampus_headers_admin))
-            guides_df = read_live_sheet("Guides", ("Guide_ERP", "Guide_Name", "Guide_Email"))
+        for c_idx, h in enumerate(headers):
+            _docx_format_cell(proj_tbl.rows[0].cells[c_idx], h, font_size=7.5, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, bg_hex="DBEAFE")
 
-            common_summary_cols = [
-                "Panel_No",
-                "Reg_No",
-                "Student_Name",
-                "Project_Type",
-                "Status",
-                "Total_Marks",
-                "Remarks",
-                "Updated_By",
-                "Updated_At",
-            ]
-            ih_sub = marks_inhouse_admin[[c for c in common_summary_cols if c in marks_inhouse_admin.columns]].copy()
-            oc_sub = marks_offcampus_admin[[c for c in common_summary_cols if c in marks_offcampus_admin.columns]].copy()
-            combined_marks_summary = pd.concat([ih_sub, oc_sub], ignore_index=True)
+        for r_idx, proj in enumerate(panel["projects"]):
+            bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
+            row_vals = [str(r_idx + 1), proj["reg_no"], proj["student_name"], proj["project_title"], proj["project_type"], proj["domain"], proj["guide_name"]]
+            for c_idx, val in enumerate(row_vals):
+                align = WD_ALIGN_PARAGRAPH.CENTER if c_idx in (0, 1, 4, 5) else WD_ALIGN_PARAGRAPH.LEFT
+                _docx_format_cell(proj_tbl.rows[r_idx + 1].cells[c_idx], val, font_size=7.8, align=align, bg_hex=bg)
 
-            submitted_norms = set(submitted_df["Panel_No"].apply(norm_panel).tolist())
-            pending_df = panels_df[
-                ~panels_df["Panel_No"].apply(norm_panel).isin(submitted_norms)
-            ]
+    doc.save(output_path)
 
-            students_master = read_static_sheet(
-                "Students",
-                ("Panel_No", "Reg_No", "Student_Name", "Project_Type", "Project_Title", "Guide_ERP", "Guide_Name"),
-            )
-            total_students = len(students_master)
-            evaluated_students = (
-                len(
-                    combined_marks_summary[
-                        combined_marks_summary.get("Status", pd.Series(dtype=str))
-                        .astype(str)
-                        .str.upper()
-                        .isin(["PRESENT", "AB"])
-                    ]
-                )
-                if not combined_marks_summary.empty and "Status" in combined_marks_summary.columns
-                else 0
-            )
-            submitted_count = len(submitted_norms)
-            pending_count = max(0, len(panels_df) - submitted_count)
-            guides_submitted_count = (
-                submitted_guide_admin_df["Guide_ERP"].apply(norm_erp).nunique()
-                if not submitted_guide_admin_df.empty
-                else 0
-            )
 
-            d1, d2, d3, d4 = st.columns(4)
-            with d1:
-                st.markdown(
-                    f'<div class="kpi-card kpi-indigo"><div class="kpi-label">🏛️ Panels Submitted</div><div class="kpi-value">{submitted_count} / {len(panels_df)}</div></div>',
-                    unsafe_allow_html=True,
-                )
-            with d2:
-                st.markdown(
-                    f'<div class="kpi-card kpi-amber"><div class="kpi-label">⏳ Pending Panels</div><div class="kpi-value">{pending_count}</div></div>',
-                    unsafe_allow_html=True,
-                )
-            with d3:
-                st.markdown(
-                    f'<div class="kpi-card kpi-emerald"><div class="kpi-label">👨‍🏫 Guides Submitted</div><div class="kpi-value">{guides_submitted_count}</div></div>',
-                    unsafe_allow_html=True,
-                )
-            with d4:
-                st.markdown(
-                    f'<div class="kpi-card kpi-cyan"><div class="kpi-label">🎓 Panel Evaluated</div><div class="kpi-value">{evaluated_students} / {total_students}</div></div>',
-                    unsafe_allow_html=True,
-                )
+def export_allocation_excel(
+    panels: list[dict],
+    summary_df: pd.DataFrame,
+    ext_session_df: pd.DataFrame,
+    ext_balance_df: pd.DataFrame,
+    room_summary_df: pd.DataFrame,
+    internal_summary_df: pd.DataFrame,
+    external_summary_df: pd.DataFrame,
+    workload_df: pd.DataFrame,
+    audit_rows: list[dict],
+    output_path: str,
+):
+    panel_rows, project_rows = [], []
+    for panel in panels:
+        panel_rows.append({
+            "Panel_No": panel["panel_no"],
+            "Programme": panel["programme"],
+            "Level": get_programme_level(panel["programme"]),
+            "Project_Type": panel["project_type"],
+            "Exam_Date": panel["exam_date"],
+            "Session": panel.get("session_name", ""),
+            "Exam_Time": panel["exam_time"],
+            "Venue": panel["venue"],
+            "External_Examiner": panel["ie_name"],
+            "Panel_Incharge": panel["pi_name"],
+            "Students_Allotted": len(panel.get("projects", [])),
+        })
+        for project in panel.get("projects", []):
+            project_rows.append({
+                "Panel_No": panel["panel_no"],
+                "Venue": panel.get("venue", ""),
+                "Exam_Date": panel.get("exam_date", ""),
+                "Session": panel.get("session_name", ""),
+                "Exam_Time": panel.get("exam_time", ""),
+                **project,
+            })
 
-            e_col1, e_col2, e_col3 = st.columns(3)
-            with e_col1:
-                excel_buf = io.BytesIO()
-                exp_panel_ih = enrich_marks_for_export(marks_inhouse_admin, students_master, guides_df)
-                exp_panel_oc = enrich_marks_for_export(marks_offcampus_admin, students_master, guides_df)
-                exp_guide_ih = enrich_marks_for_export(g_marks_inhouse_admin, students_master, guides_df)
-                exp_guide_oc = enrich_marks_for_export(g_marks_offcampus_admin, students_master, guides_df)
-                master_map_df = enrich_marks_for_export(
-                    students_master[["Panel_No", "Reg_No", "Student_Name", "Project_Type"]].copy()
-                    if not students_master.empty
-                    else pd.DataFrame(),
-                    students_master,
-                    guides_df,
-                )
+    with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
+        pd.DataFrame(panel_rows).to_excel(writer, sheet_name="Panel Allocation", index=False)
+        pd.DataFrame(project_rows).to_excel(writer, sheet_name="Project Details", index=False)
+        summary_df.to_excel(writer, sheet_name="Summary", index=False)
+        internal_summary_df.to_excel(writer, sheet_name="Internal Examiner Summary", index=False)
+        external_summary_df.to_excel(writer, sheet_name="External Examiner Summary", index=False)
+        ext_session_df.to_excel(writer, sheet_name="External Session Summary", index=False)
+        ext_balance_df.to_excel(writer, sheet_name="External Load Balance", index=False)
+        room_summary_df.to_excel(writer, sheet_name="Room Utilization", index=False)
+        workload_df.to_excel(writer, sheet_name="Faculty Workload", index=False)
+        pd.DataFrame(audit_rows).to_excel(writer, sheet_name="Audit & Conflicts", index=False)
+        for ws in writer.book.worksheets:
+            ws.freeze_panes = "A2"
+            ws.auto_filter.ref = ws.dimensions
+            for col_cells in ws.columns:
+                max_len = max((len(str(c.value)) if c.value is not None else 0 for c in col_cells), default=10)
+                ws.column_dimensions[col_cells[0].column_letter].width = min(max(max_len + 2, 12), 48)
 
-                with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
-                    all_master_df.to_excel(writer, index=False, sheet_name="All_Marks_Master")
-                    exp_panel_ih.to_excel(writer, index=False, sheet_name="Panel_InHouse_Marks")
-                    exp_panel_oc.to_excel(writer, index=False, sheet_name="Panel_OffCampus_Marks")
-                    exp_guide_ih.to_excel(writer, index=False, sheet_name="Guide_InHouse_Marks")
-                    exp_guide_oc.to_excel(writer, index=False, sheet_name="Guide_OffCampus_Marks")
-                    master_map_df.to_excel(writer, index=False, sheet_name="Student_Guide_Mapping")
-                    submitted_df.to_excel(writer, index=False, sheet_name="Submitted_Panels")
-                    pending_df.to_excel(writer, index=False, sheet_name="Pending_Panels")
-                    submitted_guide_admin_df.to_excel(writer, index=False, sheet_name="Submitted_Guides")
-                st.download_button(
-                    label=f"📥 Export Master Marks Workbook ({len(submitted_norms)} Panels • {guides_submitted_count} Guides)",
-                    data=excel_buf.getvalue(),
-                    file_name=f"VIT_SCORE_Master_Marks_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True,
-                )
 
-            with e_col2:
-                pend_csv = pending_df.to_csv(index=False).encode("utf-8")
-                st.download_button(
-                    label=f"📋 Download Pending In-charges ({len(pending_df)})",
-                    data=pend_csv,
-                    file_name="VIT_SCORE_Pending_Panels.csv",
-                    mime="text/csv",
-                    use_container_width=True,
-                )
+# =====================================================================
+# 5. STANDALONE FAT SCHEDULER GUI (CUSTOMTKINTER)
+# =====================================================================
 
-            with e_col3:
-                if st.button("🔄 Refresh Status", use_container_width=True):
-                    st.cache_data.clear()
-                    st.rerun()
+ctk.set_appearance_mode("dark")
 
-            if not all_master_df.empty:
-                with st.expander(f"📋 Preview Unified '{MASTER_MARKS_SHEET}' ({len(all_master_df)} Students)", expanded=False):
-                    st.dataframe(all_master_df, use_container_width=True, hide_index=True)
 
-            # ---------------------------------------------------------
-            # ADMIN: "NOT POSTED" (PENDING) LIST PER REVIEW PHASE
-            # ---------------------------------------------------------
-            st.markdown(
-                '<div class="section-card-amber"><h3>⏳ Not Posted (Pending) Students List — All Reviews</h3></div>',
-                unsafe_allow_html=True,
-            )
-            st.caption(
-                f"Checks every student from the 'Students' sheet against '{MASTER_MARKS_SHEET}' "
-                "to show who does NOT yet have a mark posted for Review 1, Review 2, Final Review, or Guide Review."
-            )
+class VITFATSchedulerGUI(ctk.CTk):
+    def __init__(self):
+        super().__init__()
 
-            if students_master.empty:
-                st.info("Upload the Panel Schedule PDF first to generate Not Posted lists.")
-            else:
-                def _get_not_posted_df(review_label: str) -> pd.DataFrame:
-                    total_col = f"Total - {review_label}"
-                    posted_regs = set()
+        self.title("🎓 VIT SCORE — FAT Panel Scheduler Studio")
+        self.geometry("1060x760")
+        self.minsize(780, 560)
+        self.resizable(True, True)
 
-                    if not all_master_df.empty and "Reg_No" in all_master_df.columns:
-                        if total_col in all_master_df.columns:
-                            posted_mask = all_master_df[total_col].astype(str).str.strip() != ""
-                            posted_regs = set(
-                                all_master_df.loc[posted_mask, "Reg_No"]
-                                .astype(str)
-                                .str.strip()
-                                .str.upper()
-                                .tolist()
-                            )
+        self.bg_main = "#130f26"
+        self.card_bg = "#1f193b"
+        self.accent_purple = "#7b2cbf"
+        self.accent_pink = "#ff2a85"
+        self.accent_cyan = "#00f5d4"
+        self.accent_gold = "#fee440"
+        self.accent_orange = "#ff6b35"
+        self.accent_emerald = "#10b981"
 
-                    stu_base = students_master.copy()
-                    stu_base["_reg_key"] = stu_base["Reg_No"].astype(str).str.strip().str.upper()
-                    not_posted = stu_base[~stu_base["_reg_key"].isin(posted_regs)].copy()
-                    not_posted.drop(columns=["_reg_key"], inplace=True, errors="ignore")
+        self.configure(fg_color=self.bg_main)
 
-                    cols_to_show = [
-                        c
-                        for c in ["Panel_No", "Reg_No", "Student_Name", "Project_Type", "Guide_ERP", "Guide_Name"]
-                        if c in not_posted.columns
-                    ]
-                    out_df = not_posted[cols_to_show].copy()
-                    out_df["Review_Phase"] = review_label
-                    out_df["Status"] = "NOT POSTED"
-                    return out_df
+        self.sub_file_path = None
+        self.fac_file_path = None
+        self.logo_file_path = None
+        self.room_file_path = None
+        self.prog_sched_file_path = None
+        self.output_dir = None
+        self.latest_panels = []
 
-                np_r1 = _get_not_posted_df("Review_1")
-                np_r2 = _get_not_posted_df("Review_2")
-                np_final = _get_not_posted_df("Final")
-                np_guide = _get_not_posted_df("Guide")
+        self.build_ui()
 
-                m1, m2, m3, m4 = st.columns(4)
-                m1.metric("Review 1 Not Posted", f"{len(np_r1)} / {len(students_master)}")
-                m2.metric("Review 2 Not Posted", f"{len(np_r2)} / {len(students_master)}")
-                m3.metric("Final Review Not Posted", f"{len(np_final)} / {len(students_master)}")
-                m4.metric("Guide Review Not Posted", f"{len(np_guide)} / {len(students_master)}")
+    def build_ui(self):
+        self.scroll_container = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.scroll_container.pack(fill="both", expand=True, padx=10, pady=10)
 
-                np_t1, np_t2, np_t3, np_t4 = st.tabs(
-                    [
-                        f"Review 1 ({len(np_r1)})",
-                        f"Review 2 ({len(np_r2)})",
-                        f"Final Review ({len(np_final)})",
-                        f"Guide Review ({len(np_guide)})",
-                    ]
-                )
-                for tab_obj, df_np, label_name in [
-                    (np_t1, np_r1, "Review_1"),
-                    (np_t2, np_r2, "Review_2"),
-                    (np_t3, np_final, "Final"),
-                    (np_t4, np_guide, "Guide"),
-                ]:
-                    with tab_obj:
-                        if df_np.empty:
-                            st.success(f"All students have marks posted for **{label_name}**!")
-                        else:
-                            st.dataframe(df_np, use_container_width=True, hide_index=True)
-                            st.download_button(
-                                label=f"⬇️ Download {label_name} Not Posted CSV ({len(df_np)})",
-                                data=df_np.to_csv(index=False).encode("utf-8"),
-                                file_name=f"VIT_SCORE_Not_Posted_{label_name}_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
-                                mime="text/csv",
-                                key=f"dl_not_posted_{label_name}",
-                            )
+        header = ctk.CTkFrame(self.scroll_container, fg_color=self.accent_purple, corner_radius=14, height=62)
+        header.pack(fill="x", padx=15, pady=(6, 10))
+        header.pack_propagate(False)
 
-                np_excel_buf = io.BytesIO()
-                with pd.ExcelWriter(np_excel_buf, engine="openpyxl") as writer:
-                    np_r1.to_excel(writer, index=False, sheet_name="Not_Posted_Review_1")
-                    np_r2.to_excel(writer, index=False, sheet_name="Not_Posted_Review_2")
-                    np_final.to_excel(writer, index=False, sheet_name="Not_Posted_Final")
-                    np_guide.to_excel(writer, index=False, sheet_name="Not_Posted_Guide")
+        ctk.CTkLabel(
+            header,
+            text="🎓 VIT SCORE — FAT PANEL SCHEDULER STUDIO",
+            font=("Segoe UI", 20, "bold"),
+            text_color="#ffffff",
+        ).pack(side="left", padx=20)
 
-                st.download_button(
-                    label="📥 Download All 4 Not Posted Lists (Excel Workbook)",
-                    data=np_excel_buf.getvalue(),
-                    file_name=f"VIT_SCORE_Not_Posted_All_Reviews_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True,
-                    key="dl_not_posted_all_xlsx",
-                )
+        self.theme_switch = ctk.CTkSwitch(
+            header,
+            text="Dark Mode",
+            command=self.toggle_theme,
+            font=("Segoe UI", 12, "bold"),
+            text_color="#ffffff",
+            progress_color=self.accent_cyan,
+            button_color=self.accent_gold,
+        )
+        self.theme_switch.select()
+        self.theme_switch.pack(side="right", padx=20)
 
-            # ---------------------------------------------------------
-            # ADMIN ONE-CLICK GUIDE REMARKS EMAIL DISPATCH
-            # ---------------------------------------------------------
-            st.markdown(
-                '<div class="section-card"><h3>📧 One-Click Send Panel Remarks to Guides (Admin Control)</h3></div>',
-                unsafe_allow_html=True,
-            )
-            st.caption(
-                "Once all panels finalize their marks and remarks, click once below to match each student's Guide ERP ID against the 'Guides' tab and send one consolidated remarks email per guide."
-            )
+        files_card = ctk.CTkFrame(
+            self.scroll_container,
+            fg_color=self.card_bg,
+            corner_radius=16,
+            border_width=2,
+            border_color=self.accent_pink,
+        )
+        files_card.pack(fill="x", padx=15, pady=8)
 
-            all_panels_submitted = len(panels_df) > 0 and pending_count == 0
-            if all_panels_submitted:
-                st.success(
-                    f"✅ All {len(panels_df)} panels have submitted their marks & remarks! Ready for one-click guide email dispatch."
-                )
-                allow_dispatch = True
-            else:
-                st.warning(
-                    f"⏳ {pending_count} of {len(panels_df)} panel(s) are still pending final submission. "
-                    "The one-click button unlocks automatically once all panels submit."
-                )
-                allow_dispatch = st.checkbox(
-                    "Admin Override: Allow sending remarks for currently submitted panels before all panels finish",
-                    value=False,
-                    key="admin_override_guide_mail",
-                )
+        picker_frame = ctk.CTkFrame(files_card, fg_color="transparent")
+        picker_frame.pack(fill="both", expand=True, padx=18, pady=14)
+        picker_frame.columnconfigure(0, weight=1)
+        picker_frame.columnconfigure(1, weight=1)
 
-            if students_master.empty or combined_marks_summary.empty:
-                st.info("Upload student schedule and wait for panel evaluations before emailing guides.")
-            else:
-                erp_lookup_admin: dict[str, tuple[str, str]] = {}
-                if not guides_df.empty:
-                    for _, gr in guides_df.iterrows():
-                        erp_key = norm_erp(gr.get("Guide_ERP", ""))
-                        g_email = str(gr.get("Guide_Email", "")).replace("'", "").strip().lower()
-                        g_name = str(gr.get("Guide_Name", "")).strip()
-                        if erp_key and "@" in g_email:
-                            erp_lookup_admin[erp_key] = (g_email, g_name)
+        self.sub_label = self._create_file_tile(
+            picker_frame, 0, 0, "📊 1. Student Excel", "#ff2a85", "#d91b6c",
+            self.select_submissions, "No student file selected"
+        )
+        self.fac_label = self._create_file_tile(
+            picker_frame, 0, 1, "👩‍🏫 2. FAT Faculty Excel", "#9b5de5", "#7b3fe4",
+            self.select_faculty, "2 Sheets: External & Internal Examiner"
+        )
+        self.logo_label = self._create_file_tile(
+            picker_frame, 1, 0, "🖼️ 3. VIT Logo Image", "#00bbf9", "#0096c7",
+            self.select_logo, "No logo selected (PNG/JPG)"
+        )
+        self.room_label = self._create_file_tile(
+            picker_frame, 1, 1, "🏫 4. Room List File", self.accent_emerald, "#059669",
+            self.select_rooms, "No room list (XLSX/CSV/TXT)"
+        )
+        self.prog_sched_label = self._create_file_tile(
+            picker_frame, 2, 0, "📅 5. FAT Schedule", "#f59e0b", "#d97706",
+            self.select_prog_schedule, "Programme, Review Date, Session 1 & Session 2 (XLSX/CSV)", colspan=2
+        )
+        self.out_dir_label = self._create_file_tile(
+            picker_frame, 3, 0, "📁 Output Folder", "#0ea5e9", "#0284c7",
+            self.select_output_folder, "Same folder as script (click to browse & choose)", colspan=2
+        )
 
-                stu_clean = students_master.copy()
-                stu_clean["Reg_Clean"] = stu_clean["Reg_No"].astype(str).str.strip().str.upper()
-                stu_clean["Panel_Norm"] = stu_clean["Panel_No"].apply(norm_panel)
-                stu_clean["ERP_Norm"] = stu_clean.apply(
-                    lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
-                    axis=1,
-                )
+        settings_card = ctk.CTkFrame(
+            self.scroll_container,
+            fg_color=self.card_bg,
+            corner_radius=16,
+            border_width=2,
+            border_color=self.accent_cyan,
+        )
+        settings_card.pack(fill="x", padx=15, pady=8)
 
-                marks_clean = combined_marks_summary.copy()
-                marks_clean["Reg_Clean"] = marks_clean["Reg_No"].astype(str).str.strip().str.upper()
-                if "Remarks" not in marks_clean.columns:
-                    marks_clean["Remarks"] = ""
-                if "Status" not in marks_clean.columns:
-                    marks_clean["Status"] = ""
+        ctk.CTkLabel(
+            settings_card,
+            text="⚙️ FAT RULES: Pre-Checks Externals Needed  |  2-Session Split (Session 1 & 2)  |  Internal: Rank 4→1 (1 session)",
+            font=("Segoe UI", 11.2, "bold"),
+            text_color=self.accent_gold,
+        ).pack(anchor="w", padx=18, pady=(12, 6))
 
-                merged_remarks = pd.merge(
-                    stu_clean,
-                    marks_clean[["Reg_Clean", "Status", "Remarks"]],
-                    on="Reg_Clean",
-                    how="inner",
-                )
-                filtered_df = merged_remarks[
-                    (merged_remarks["Panel_Norm"].isin(submitted_norms))
-                    & (merged_remarks["Status"].astype(str).str.upper().isin(["PRESENT", "AB"]))
-                ].copy()
+        grid_frame = ctk.CTkFrame(settings_card, fg_color="transparent")
+        grid_frame.pack(fill="x", padx=18, pady=(0, 14))
+        grid_frame.columnconfigure(1, weight=1)
+        grid_frame.columnconfigure(3, weight=1)
 
-                if filtered_df.empty:
-                    st.info("No finalized panel evaluations available yet for guide email dispatch.")
-                else:
-                    filtered_df["Matched_Email"] = filtered_df["ERP_Norm"].apply(
-                        lambda e: erp_lookup_admin.get(e, ("", ""))[0]
-                    )
-                    filtered_df["Sheet_Guide_Name"] = filtered_df["ERP_Norm"].apply(
-                        lambda e: erp_lookup_admin.get(e, ("", ""))[1]
-                    )
+        ctk.CTkLabel(grid_frame, text="Semester:", font=("Segoe UI", 12, "bold"), text_color="#e0aaff").grid(row=0, column=0, sticky="w", pady=6)
+        self.sem_entry = ctk.CTkEntry(grid_frame, placeholder_text="Sample: Winter Semester 2026-27", fg_color="#130f26", border_color="#9b5de5")
+        self.sem_entry.grid(row=0, column=1, sticky="ew", padx=(8, 20), pady=6)
 
-                    matched_df = filtered_df[filtered_df["Matched_Email"] != ""].copy()
-                    unmatched_df = filtered_df[filtered_df["Matched_Email"] == ""].copy()
+        ctk.CTkLabel(grid_frame, text="Exam Title:", font=("Segoe UI", 12, "bold"), text_color="#e0aaff").grid(row=0, column=2, sticky="w", pady=6)
+        self.title_entry = ctk.CTkEntry(grid_frame, placeholder_text="FAT", fg_color="#130f26", border_color="#9b5de5")
+        self.title_entry.insert(0, DEFAULT_EXAM_TITLE)
+        self.title_entry.grid(row=0, column=3, sticky="ew", padx=(8, 0), pady=6)
 
-                    with st.expander(
-                        f"👀 Preview Consolidated Guide Dispatch ({matched_df['Matched_Email'].nunique()} Guides Matched • {len(unmatched_df)} Unmatched Students)",
-                        expanded=False,
-                    ):
-                        if not matched_df.empty:
-                            st.markdown("**Matched Students Ready to Send:**")
-                            st.dataframe(
-                                matched_df[
-                                    ["Panel_Norm", "Reg_No", "Student_Name", "Project_Type", "ERP_Norm", "Matched_Email", "Status", "Remarks"]
-                                ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Guide_ERP"}),
-                                use_container_width=True,
-                                hide_index=True,
-                            )
-                        if not unmatched_df.empty:
-                            st.warning(
-                                "The following students could not be matched to an email in the 'Guides' tab. Add their Guide_ERP & Guide_Email to Google Sheets and click 'Refresh Status':"
-                            )
-                            st.dataframe(
-                                unmatched_df[
-                                    ["Panel_Norm", "Reg_No", "Student_Name", "Project_Type", "ERP_Norm", "Guide_Name", "Remarks"]
-                                ].rename(columns={"Panel_Norm": "Panel_No", "ERP_Norm": "Extracted_ERP"}),
-                                use_container_width=True,
-                                hide_index=True,
-                            )
+        self.status_box = ctk.CTkTextbox(
+            self.scroll_container,
+            height=145,
+            corner_radius=12,
+            fg_color="#1a1433",
+            border_width=1,
+            border_color="#4a3f75",
+            font=("Consolas", 12),
+            text_color=self.accent_cyan,
+        )
+        self.status_box.pack(fill="x", padx=15, pady=(10, 6))
+        self.log("🚀 FAT Scheduler Ready! Select files, optionally pick an Output Folder, and click 'Calculate Externals Needed' or 'Generate'.")
 
-                    if st.button(
-                        f"📨 One-Click: Send All Panel Remarks to {matched_df['Matched_Email'].nunique()} Guide(s)",
-                        type="primary",
-                        disabled=(not allow_dispatch or matched_df.empty),
-                        use_container_width=True,
-                    ):
-                        grouped = list(matched_df.groupby(["Matched_Email", "ERP_Norm"], sort=False))
-                        prog_bar = st.progress(0, text="Sending consolidated remarks emails to guides...")
-                        sent_ok = 0
-                        failed_list = []
+        self.progress = ctk.CTkProgressBar(self.scroll_container, height=10, corner_radius=5, fg_color="#2a224d", progress_color=self.accent_cyan)
+        self.progress.set(0)
+        self.progress.pack(fill="x", padx=15, pady=6)
 
-                        for i, ((g_email, g_erp), grp) in enumerate(grouped):
-                            g_display_name = (
-                                str(grp.iloc[0]["Sheet_Guide_Name"]).strip()
-                                or str(grp.iloc[0]["Guide_Name"]).strip()
-                            )
-                            rows_payload = grp.to_dict("records")
-                            try:
-                                send_guide_remarks_email(g_email, g_display_name, g_erp, rows_payload)
-                                sent_ok += 1
-                                reg_list = ",".join(grp["Reg_No"].astype(str).tolist())
-                                append_audit(
-                                    ss,
-                                    "GUIDE_REMARKS_EMAILED_ALL",
-                                    admin_actor,
-                                    ",".join(sorted(set(grp["Panel_Norm"].tolist()))),
-                                    reg_list,
-                                    f"ERP={g_erp}; To={g_email}; Count={len(rows_payload)}",
-                                )
-                            except Exception as mail_err:
-                                failed_list.append(f"{g_email} (ERP {g_erp}): {mail_err}")
-                            prog_bar.progress((i + 1) / len(grouped), text=f"Processed {i + 1}/{len(grouped)} guides...")
+        btn_row = ctk.CTkFrame(self.scroll_container, fg_color="transparent")
+        btn_row.pack(pady=12)
 
-                        prog_bar.empty()
-                        if sent_ok:
-                            st.success(f"✅ Successfully sent consolidated panel remarks emails to **{sent_ok}** guide(s)!")
-                        if failed_list:
-                            st.error("Failed to send to:\n- " + "\n- ".join(failed_list))
+        self.calc_ext_btn = ctk.CTkButton(
+            btn_row,
+            text="🧮 Calculate Externals Needed",
+            command=self.preview_externals_needed,
+            font=("Segoe UI", 13, "bold"),
+            fg_color="#f59e0b",
+            hover_color="#d97706",
+            text_color="#130f26",
+            corner_radius=12,
+            height=48,
+            width=235,
+        )
+        self.calc_ext_btn.grid(row=0, column=0, padx=8)
 
-            if not panels_df.empty:
-                st.markdown("#### Panel Submission Overview")
-                overview = panels_df[["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot"]].copy()
-                overview["Panel_No"] = overview["Panel_No"].apply(norm_panel)
-                overview["Submission_Status"] = overview["Panel_No"].apply(
-                    lambda p: "✅ SUBMITTED" if norm_panel(p) in submitted_norms else "⏳ PENDING"
-                )
-                st.dataframe(overview, use_container_width=True, hide_index=True)
-                search_student = st.text_input(
-                    "Search student by Register Number or Name", key="admin_student_search"
-                )
-                if search_student.strip():
-                    student_results = combined_marks_summary[
-                        combined_marks_summary.apply(
-                            lambda row: search_student.lower()
-                            in " ".join(str(v).lower() for v in row.values),
-                            axis=1,
-                        )
-                    ]
-                    st.dataframe(student_results, use_container_width=True, hide_index=True)
+        self.generate_btn = ctk.CTkButton(
+            btn_row,
+            text="⚡ GENERATE FAT PDF & WORD FILES",
+            command=self.start_generation,
+            font=("Segoe UI", 14, "bold"),
+            fg_color=self.accent_cyan,
+            hover_color="#00c4a9",
+            text_color="#130f26",
+            corner_radius=12,
+            height=48,
+            width=310,
+        )
+        self.generate_btn.grid(row=0, column=1, padx=8)
 
+        self.preview_btn = ctk.CTkButton(
+            btn_row,
+            text="👁 Preview / Edit",
+            command=self.open_latest_preview,
+            font=("Segoe UI", 13, "bold"),
+            fg_color="#7b2cbf",
+            hover_color="#5a189a",
+            text_color="#ffffff",
+            corner_radius=12,
+            height=48,
+            width=155,
+        )
+        self.preview_btn.grid(row=0, column=2, padx=8)
+
+        self.reset_btn = ctk.CTkButton(
+            btn_row,
+            text="🗑️ Reset",
+            command=self.reset_all,
+            font=("Segoe UI", 13, "bold"),
+            fg_color=self.accent_orange,
+            hover_color="#d95323",
+            text_color="#ffffff",
+            corner_radius=12,
+            height=48,
+            width=110,
+        )
+        self.reset_btn.grid(row=0, column=3, padx=8)
+
+    def _create_file_tile(self, parent, row, col, btn_text, btn_color, hover_color, cmd, default_txt, colspan=1):
+        tile = ctk.CTkFrame(parent, fg_color="#16112b", corner_radius=10)
+        tile.grid(row=row, column=col, columnspan=colspan, padx=6, pady=6, sticky="ew")
+
+        btn = ctk.CTkButton(
+            tile,
+            text=btn_text,
+            command=cmd,
+            font=("Segoe UI", 12, "bold"),
+            fg_color=btn_color,
+            hover_color=hover_color,
+            text_color="#ffffff",
+            corner_radius=8,
+            width=175,
+            height=34,
+        )
+        btn.pack(side="left", padx=8, pady=8)
+
+        lbl = ctk.CTkLabel(tile, text=default_txt, font=("Segoe UI", 11), text_color="#b8b8d1", anchor="w")
+        lbl.pack(side="left", padx=(4, 10), pady=8, fill="x", expand=True)
+        return lbl
+
+    def log(self, message: str):
+        self.after(0, self._append_log, message)
+
+    def _append_log(self, message: str):
+        self.status_box.insert("end", message + "\n")
+        self.status_box.see("end")
+
+    def set_progress(self, val: float):
+        self.after(0, self.progress.set, val)
+
+    def select_submissions(self):
+        path = filedialog.askopenfilename(title="Select File 1: Student Submissions Excel", filetypes=[("Excel Files", "*.xlsx *.xls"), ("All Files", "*.*")])
+        if path:
+            self.sub_file_path = path
+            self.sub_label.configure(text=f"✅ {os.path.basename(path)}", text_color=self.accent_cyan)
+            self.log(f"📊 Loaded Student File: {os.path.basename(path)}")
+
+    def select_faculty(self):
+        path = filedialog.askopenfilename(title="Select File 2: FAT Faculty Excel (2 Sheets)", filetypes=[("Excel Files", "*.xlsx *.xls"), ("All Files", "*.*")])
+        if path:
+            self.fac_file_path = path
+            self.fac_label.configure(text=f"✅ {os.path.basename(path)}", text_color=self.accent_cyan)
+            self.log(f"👩‍🏫 Loaded FAT Faculty File: {os.path.basename(path)}")
+
+    def select_logo(self):
+        path = filedialog.askopenfilename(title="Select File 3: VIT Logo Image", filetypes=[("Image Files", "*.png *.jpg *.jpeg *.webp"), ("All Files", "*.*")])
+        if path:
             try:
-                audit_df = _fetch_sheet_raw(
-                    "Audit_Log", ["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"]
-                )
-                if not audit_df.empty:
-                    with st.expander("🧾 View Audit Log"):
-                        st.dataframe(audit_df.tail(200).iloc[::-1], use_container_width=True, hide_index=True)
-                        st.download_button(
-                            "Download Audit Log CSV",
-                            audit_df.to_csv(index=False).encode("utf-8"),
-                            file_name="VIT_SCORE_Audit_Log.csv",
-                            mime="text/csv",
-                        )
-            except Exception as audit_error:
-                st.warning(f"Audit log unavailable: {audit_error}")
+                with Image.open(path) as img:
+                    img.verify()
+                self.logo_file_path = path
+                self.logo_label.configure(text=f"✅ {os.path.basename(path)}", text_color=self.accent_cyan)
+                self.log(f"🖼️ Loaded Logo Image: {os.path.basename(path)}")
+            except Exception as exc:
+                self.logo_file_path = None
+                self.logo_label.configure(text="Invalid logo image", text_color=self.accent_orange)
+                messagebox.showerror("Invalid Logo", f"Unable to open the selected image:\n{exc}")
 
-            if submitted_norms:
-                st.markdown("#### Unlock a Submitted Panel")
-                submitted_labels = sorted(
-                    {norm_panel(p) for p in submitted_df["Panel_No"].tolist() if str(p).strip()}
-                )
-                u_p1, u_p2, u_p3 = st.columns([2, 2, 1])
-                with u_p1:
-                    panel_to_unlock = st.selectbox(
-                        "Select Submitted Panel to Re-open", submitted_labels, key="panel_unlock_select"
-                    )
-                with u_p2:
-                    panel_unlock_reason = st.text_input(
-                        "Unlock Reason (Mandatory *)",
-                        placeholder="e.g., Correct absent status for 21BCE0123",
-                        key="panel_unlock_reason",
-                    ).strip()
-                with u_p3:
-                    st.write("")
-                    st.write("")
-                    if st.button("🔓 Unlock Panel", use_container_width=True, key="unlock_panel_btn"):
-                        if not panel_unlock_reason:
-                            st.error("Please enter a mandatory reason before unlocking a panel.")
-                        else:
-                            delete_record_by_key(ss, "Submitted_Marks", "Panel_No", norm_panel(panel_to_unlock))
-                            append_audit(
-                                ss,
-                                "PANEL_UNLOCKED",
-                                admin_actor,
-                                norm_panel(panel_to_unlock),
-                                "",
-                                f"Admin={admin_actor}; Reason={panel_unlock_reason}",
-                            )
-                            st.cache_data.clear()
-                            st.success(f"Panel {panel_to_unlock} unlocked.")
-                            st.rerun()
+    def select_rooms(self):
+        path = filedialog.askopenfilename(title="Select File 4: Room List (Excel / CSV / TXT)", filetypes=[("Room Files", "*.xlsx *.xls *.csv *.txt"), ("All Files", "*.*")])
+        if path:
+            self.room_file_path = path
+            self.room_label.configure(text=f"✅ {os.path.basename(path)}", text_color=self.accent_cyan)
+            self.log(f"🏫 Loaded Room List File: {os.path.basename(path)}")
 
-            if not submitted_guide_admin_df.empty:
-                st.markdown("#### Unlock a Submitted Guide")
-                submitted_guide_erps = sorted(
-                    {norm_erp(g) for g in submitted_guide_admin_df["Guide_ERP"].tolist() if str(g).strip()}
-                )
-                ug_1, ug_2, ug_3 = st.columns([2, 2, 1])
-                with ug_1:
-                    guide_to_unlock = st.selectbox(
-                        "Select Submitted Guide ERP to Re-open", submitted_guide_erps, key="guide_unlock_select"
-                    )
-                with ug_2:
-                    guide_unlock_reason = st.text_input(
-                        "Unlock Reason (Mandatory *)",
-                        placeholder="e.g., Guide requested revision for 21BCE0456",
-                        key="guide_unlock_reason",
-                    ).strip()
-                with ug_3:
-                    st.write("")
-                    st.write("")
-                    if st.button("🔓 Unlock Guide", use_container_width=True, key="unlock_guide_btn"):
-                        if not guide_unlock_reason:
-                            st.error("Please enter a mandatory reason before unlocking a guide.")
-                        else:
-                            delete_record_by_key(
-                                ss, SHEET_SUBMITTED_GUIDE_MARKS, "Guide_ERP", norm_erp(guide_to_unlock)
-                            )
-                            append_audit(
-                                ss,
-                                "GUIDE_UNLOCKED",
-                                admin_actor,
-                                "",
-                                "",
-                                f"Admin={admin_actor}; Guide_ERP={norm_erp(guide_to_unlock)}; Reason={guide_unlock_reason}",
-                            )
-                            st.cache_data.clear()
-                            st.success(f"Guide ERP {guide_to_unlock} unlocked.")
-                            st.rerun()
+    def select_prog_schedule(self):
+        path = filedialog.askopenfilename(title="Select File 5: FAT Schedule (Programme, Review Date, Session 1, Session 2)", filetypes=[("Schedule Files", "*.xlsx *.xls *.csv"), ("All Files", "*.*")])
+        if path:
+            self.prog_sched_file_path = path
+            self.prog_sched_label.configure(text=f"✅ {os.path.basename(path)}", text_color=self.accent_cyan)
+            self.log(f"📅 Loaded FAT Schedule File: {os.path.basename(path)}")
 
+    def select_output_folder(self):
+        folder = filedialog.askdirectory(title="Select Folder to Store FAT Output Files")
+        if folder:
+            self.output_dir = folder
+            self.out_dir_label.configure(text=f"✅ {folder}", text_color=self.accent_cyan)
+            self.log(f"📁 Output Folder Selected: {folder}")
+
+    def show_preallocation_dialog(self, title: str, report_msg: str, is_ok: bool, ask_proceed: bool = False) -> bool:
+        dialog = ctk.CTkToplevel(self)
+        dialog.title(title)
+        dialog.geometry("860x580")
+        dialog.minsize(680, 440)
+        dialog.configure(fg_color=self.bg_main)
+        dialog.transient(self)
+        dialog.grab_set()
+
+        result = {"proceed": False}
+
+        banner_color = "#0f766e" if is_ok else "#b91c1c"
+        banner_text = (
+            "✅ READY FOR ALLOCATION — Examiner & Panel Summary"
+            if is_ok
+            else "⚠️ SHORTAGE DETECTED — Review Examiner & Session Requirements"
+        )
+        banner = ctk.CTkFrame(dialog, fg_color=banner_color, corner_radius=10, height=44)
+        banner.pack(fill="x", padx=14, pady=(14, 8))
+        banner.pack_propagate(False)
+        ctk.CTkLabel(
+            banner,
+            text=banner_text,
+            font=("Segoe UI", 14, "bold"),
+            text_color="#ffffff",
+        ).pack(side="left", padx=14)
+
+        txt_box = ctk.CTkTextbox(
+            dialog,
+            font=("Consolas", 12),
+            fg_color="#1a1433",
+            text_color="#e2e8f0",
+            border_width=2,
+            border_color=self.accent_cyan if is_ok else self.accent_orange,
+            corner_radius=10,
+            wrap="none",
+        )
+        txt_box.pack(fill="both", expand=True, padx=14, pady=6)
+        txt_box.insert("1.0", report_msg)
+        txt_box.configure(state="disabled")
+
+        btn_bar = ctk.CTkFrame(dialog, fg_color="transparent")
+        btn_bar.pack(fill="x", padx=14, pady=(6, 14))
+
+        def copy_report():
+            self.clipboard_clear()
+            self.clipboard_append(report_msg)
+            copy_btn.configure(text="✅ Copied!")
+            dialog.after(1500, lambda: copy_btn.configure(text="📋 Copy Report"))
+
+        copy_btn = ctk.CTkButton(
+            btn_bar,
+            text="📋 Copy Report",
+            command=copy_report,
+            font=("Segoe UI", 12, "bold"),
+            fg_color="#7b2cbf",
+            hover_color="#5a189a",
+            width=140,
+            height=38,
+        )
+        copy_btn.pack(side="left")
+
+        if ask_proceed and is_ok:
+            def on_proceed():
+                result["proceed"] = True
+                dialog.destroy()
+
+            ctk.CTkButton(
+                btn_bar,
+                text="Cancel",
+                command=dialog.destroy,
+                font=("Segoe UI", 12, "bold"),
+                fg_color="#475569",
+                hover_color="#334155",
+                width=110,
+                height=38,
+            ).pack(side="right", padx=(8, 0))
+
+            ctk.CTkButton(
+                btn_bar,
+                text="⚡ Proceed to Allocate Panels",
+                command=on_proceed,
+                font=("Segoe UI", 13, "bold"),
+                fg_color=self.accent_cyan,
+                hover_color="#00c4a9",
+                text_color="#130f26",
+                width=230,
+                height=38,
+            ).pack(side="right")
+        else:
+            ctk.CTkButton(
+                btn_bar,
+                text="Close",
+                command=dialog.destroy,
+                font=("Segoe UI", 12, "bold"),
+                fg_color=self.accent_cyan if is_ok else self.accent_orange,
+                hover_color="#00c4a9" if is_ok else "#d95323",
+                text_color="#130f26" if is_ok else "#ffffff",
+                width=120,
+                height=38,
+            ).pack(side="right")
+
+        dialog.update_idletasks()
+        x = self.winfo_rootx() + max(20, (self.winfo_width() - 860) // 2)
+        y = self.winfo_rooty() + max(20, (self.winfo_height() - 580) // 2)
+        dialog.geometry(f"+{x}+{y}")
+        dialog.lift()
+        dialog.focus_force()
+        self.wait_window(dialog)
+        return result["proceed"]
+
+    def preview_externals_needed(self):
+        if not self.sub_file_path or not self.prog_sched_file_path:
+            messagebox.showwarning(
+                "Files Needed",
+                "Select at least File 1 (Student Excel) and File 5 (FAT Schedule) to calculate External Examiners needed.",
+            )
+            return
+        try:
+            self.log("🧮 Calculating Day 1 & Day 2 Examiner and Panel breakdown...")
+            self.update_idletasks()
+
+            df_sub = load_submissions_file(self.sub_file_path)
+            validation_errors = validate_submission_data(df_sub)
+            if validation_errors:
+                raise ValueError("Input validation failed:\n\n" + "\n".join(validation_errors[:25]))
+
+            prog_schedule_map = load_programme_schedule_file(self.prog_sched_file_path)
+            df_ext, df_int = (None, None)
+            if self.fac_file_path:
+                df_ext, df_int = load_fat_faculty_file(self.fac_file_path)
+
+            report_msg, is_ok, _ = calculate_externals_needed_report(
+                df_sub, prog_schedule_map, df_ext=df_ext, df_int=df_int
+            )
+            self.log("\n" + report_msg)
+            self.show_preallocation_dialog(
+                "Pre-Allocation External Examiner & Panel Report",
+                report_msg,
+                is_ok=is_ok,
+                ask_proceed=False,
+            )
+        except Exception as exc:
+            self.log(f"❌ CALCULATION ERROR: {exc}")
+            messagebox.showerror("Calculation Error", str(exc))
+
+    def start_generation(self):
+        if not all([self.sub_file_path, self.fac_file_path, self.logo_file_path, self.room_file_path, self.prog_sched_file_path]):
+            messagebox.showwarning("Missing Files", "Please select all 5 files before generating!")
+            return
+
+        semester = self.sem_entry.get().strip()
+        exam_title = self.title_entry.get().strip() or DEFAULT_EXAM_TITLE
+
+        if not semester:
+            messagebox.showwarning("Missing Semester", "Please enter Semester before generating!")
+            return
+
+        try:
+            self.log("🧮 Running Pre-Allocation Examiner & Panel Check...")
+            self.update_idletasks()
+
+            df_sub = load_submissions_file(self.sub_file_path)
+            validation_errors = validate_submission_data(df_sub)
+            if validation_errors:
+                raise ValueError("Input validation failed:\n\n" + "\n".join(validation_errors[:40]))
+
+            df_ext, df_int = load_fat_faculty_file(self.fac_file_path)
+            prog_schedule_map = load_programme_schedule_file(self.prog_sched_file_path)
+            report_msg, is_ok, _ = calculate_externals_needed_report(
+                df_sub, prog_schedule_map, df_ext=df_ext, df_int=df_int
+            )
+            self.log("\n" + report_msg)
+
+            if not is_ok:
+                self.show_preallocation_dialog(
+                    "Insufficient External Examiners — Allocation Stopped",
+                    report_msg + "\n\nUpdate File 2 with the required External Examiners / matching session times and retry.",
+                    is_ok=False,
+                    ask_proceed=False,
+                )
+                return
+
+            proceed = self.show_preallocation_dialog(
+                "Pre-Allocation External Examiner Check",
+                report_msg,
+                is_ok=True,
+                ask_proceed=True,
+            )
+            if not proceed:
+                self.log("⏸️ Allocation cancelled by user after pre-allocation check.")
+                return
+        except Exception as exc:
+            self.log(f"❌ PRE-CHECK ERROR: {exc}")
+            messagebox.showerror("Pre-Allocation Check Error", str(exc))
+            return
+
+        self.generate_btn.configure(state="disabled", text="⏳ Generating FAT Schedule...")
+        self.set_progress(0.15)
+        threading.Thread(target=self.run_pipeline, args=(semester, exam_title), daemon=True).start()
+
+    def run_pipeline(self, semester: str, exam_title: str):
+        try:
+            output_dir = self.output_dir or os.getcwd()
+            os.makedirs(output_dir, exist_ok=True)
+
+            prefix = sanitize_filename(exam_title)
+            out_schedule_pdf = os.path.join(output_dir, f"{prefix}_Panel_Schedule.pdf")
+            out_summary_pdf = os.path.join(output_dir, f"{prefix}_Summary_Report.pdf")
+            out_schedule_docx = os.path.join(output_dir, f"{prefix}_Panel_Schedule.docx")
+            out_summary_docx = os.path.join(output_dir, f"{prefix}_Summary_Report.docx")
+            out_excel = os.path.join(output_dir, f"{prefix}_Allocation_Workbook.xlsx")
+            out_audit = os.path.join(output_dir, f"{prefix}_Audit_Report.txt")
+
+            self.log("✨ Cleaning & auto-cropping VIT logo in memory...")
+            clean_logo_img = prepare_clean_logo(self.logo_file_path)
+            self.set_progress(0.25)
+
+            self.log("📖 Reading Student, 2-Sheet FAT Faculty, Room List, and 2-Session Schedule files...")
+            df_sub = load_submissions_file(self.sub_file_path)
+            df_ext, df_int = load_fat_faculty_file(self.fac_file_path)
+            rooms = load_rooms_file(self.room_file_path)
+            prog_schedule_map = load_programme_schedule_file(self.prog_sched_file_path)
+            self.set_progress(0.40)
+
+            validation_errors = validate_submission_data(df_sub)
+            if validation_errors:
+                raise ValueError("Input validation failed:\n\n" + "\n".join(validation_errors[:40]))
+
+            total_projects = len(df_sub)
+            total_rooms = len(rooms)
+
+            self.log("⚖️ Splitting programmes across Session 1 & Session 2 and balancing student loads...")
+            panels, total_faculty, fallback_notes, faculty_erp_map = assign_fat_projects_and_panels(
+                df_sub, df_ext, df_int, prog_schedule_map
+            )
+
+            for note in fallback_notes:
+                self.log(f"⚠️ {note}")
+
+            assigned_count = sum(len(panel.get("projects", [])) for panel in panels)
+            if assigned_count != total_projects:
+                raise ValueError(f"Allocation incomplete: {total_projects - assigned_count} project(s) unassigned.")
+
+            self.log("🏫 Allotting physical rooms per (Date, Time) slot...")
+            assign_rooms_by_date_slot(panels, rooms)
+
+            conflicts = detect_fat_conflicts(panels)
+            self.latest_panels = panels
+            if conflicts:
+                raise ValueError("FAT Allocation conflict(s) detected; export stopped:\n\n" + "\n".join(conflicts[:40]))
+
+            ext_balance_df = build_external_total_balance_summary(panels)
+            ext_totals = ext_balance_df["Total_Students"].tolist()
+            counts_list = [len(p["projects"]) for p in panels]
+            s1_panels = sum(1 for p in panels if p.get("session_name") == "Session 1")
+            s2_panels = sum(1 for p in panels if p.get("session_name") == "Session 2")
+            unique_rooms_used = len({p["venue"] for p in panels})
+
+            self.log(
+                f"✅ Created {len(panels)} FAT panels (Session 1: {s1_panels}, Session 2: {s2_panels}) for {total_projects} students "
+                f"(Panel Min: {min(counts_list)}, Max: {max(counts_list)} | "
+                f"External Min: {min(ext_totals)}, Max: {max(ext_totals)} students/examiner) "
+                f"using {unique_rooms_used}/{total_rooms} rooms."
+            )
+
+            summary_rows = []
+            room_map = {r: {"panels": [], "projects": 0} for r in rooms}
+
+            for p in panels:
+                short_type = "Off-Campus" if p["project_type"] == "Off-Campus Internship" else "In-House"
+                room_map[p["venue"]]["panels"].append(
+                    f"P-{p['panel_no']} ({p['programme']} - {short_type} | {p['exam_date']} {p.get('session_name', '')})"
+                )
+                room_map[p["venue"]]["projects"] += len(p["projects"])
+
+                summary_rows.append({
+                    "Panel_No": p["panel_no"],
+                    "Programme": p["programme"],
+                    "Project_Type": p["project_type"],
+                    "Exam_Date": p["exam_date"],
+                    "Session": p.get("session_name", ""),
+                    "Exam_Time": p["exam_time"],
+                    "Venue": p["venue"],
+                    "External_Examiner": p["ie_name"],
+                    "Panel_Incharge": p["pi_name"],
+                    "Number_of_Projects_Assigned": len(p["projects"]),
+                })
+
+            room_summary_rows = [
+                {
+                    "Venue": r,
+                    "Panels_Count": len(room_map[r]["panels"]),
+                    "Panels_List": ", ".join(room_map[r]["panels"]) if room_map[r]["panels"] else "Unused",
+                    "Total_Projects": room_map[r]["projects"],
+                }
+                for r in rooms
+            ]
+
+            summary_df = pd.DataFrame(summary_rows).sort_values("Panel_No").reset_index(drop=True)
+            ext_session_df = build_external_session_summary(panels)
+            room_summary_df = pd.DataFrame(room_summary_rows)
+            internal_summary_df = build_examiner_summary_df(panels, role="internal", erp_map=faculty_erp_map)
+            external_summary_df = build_examiner_summary_df(panels, role="external", erp_map=faculty_erp_map)
+            workload_df = build_faculty_workload(panels)
+
+            audit_rows = [
+                {
+                    "Status": "WARN" if fallback_notes else "PASS",
+                    "Check": "External PG/UG rule",
+                    "Details": "; ".join(fallback_notes) if fallback_notes else "Every External Examiner has at most 1 PG ('M...') and 1 UG session per date.",
+                },
+                {
+                    "Status": "PASS",
+                    "Check": "2-Session Programme Schedule",
+                    "Details": f"Panels distributed across Session 1 ({s1_panels} panel(s)) and Session 2 ({s2_panels} panel(s)) per File 5.",
+                },
+                {
+                    "Status": "PASS",
+                    "Check": "Examiner student balance",
+                    "Details": f"Students allotted per External Examiner range from {min(ext_totals)} to {max(ext_totals)}.",
+                },
+                {"Status": "PASS", "Check": "Internal 1-session rule", "Details": "Every Internal Examiner (Rank 4→1) is used in at most 1 session across all days."},
+                {"Status": "PASS", "Check": "Guide & Room conflicts", "Details": "Zero guide overlaps and zero simultaneous room/faculty double-bookings."},
+                {"Status": "INFO", "Check": "Panel load balance", "Details": f"{total_projects} student(s) across {len(panels)} panel(s) (Min: {min(counts_list)}, Max: {max(counts_list)})."},
+            ]
+
+            self.latest_export_context = {
+                "rooms": rooms,
+                "faculty_erp_map": faculty_erp_map,
+                "logo": clean_logo_img,
+                "semester": semester,
+                "exam_title": exam_title,
+                "total_projects": total_projects,
+                "total_faculty": total_faculty,
+                "schedule_pdf": out_schedule_pdf,
+                "summary_pdf": out_summary_pdf,
+                "schedule_docx": out_schedule_docx,
+                "summary_docx": out_summary_docx,
+                "excel": out_excel,
+                "audit": out_audit,
+            }
+            self.set_progress(0.55)
+
+            self.log(f"📄 1/6 Exporting FAT Panel Schedule PDF -> {out_schedule_pdf}...")
+            export_schedule_pdf(panels, clean_logo_img, semester, exam_title, out_schedule_pdf)
+            self.set_progress(0.68)
+
+            self.log(f"📋 2/6 Exporting FAT Summary Report PDF -> {out_summary_pdf}...")
+            export_summary_pdf(
+                panels, summary_df, ext_session_df, ext_balance_df, room_summary_df,
+                internal_summary_df, external_summary_df,
+                total_projects, total_faculty, total_rooms,
+                clean_logo_img, semester, exam_title, out_summary_pdf
+            )
+            self.set_progress(0.80)
+
+            self.log(f"📝 3/6 Exporting FAT Panel Schedule Word -> {out_schedule_docx}...")
+            export_schedule_docx(panels, clean_logo_img, semester, exam_title, out_schedule_docx)
+            self.set_progress(0.88)
+
+            self.log(f"📑 4/6 Exporting FAT Summary Report Word -> {out_summary_docx}...")
+            export_summary_docx(
+                panels, summary_df, ext_session_df, ext_balance_df, room_summary_df,
+                internal_summary_df, external_summary_df,
+                total_projects, total_faculty, total_rooms,
+                clean_logo_img, semester, exam_title, out_summary_docx
+            )
+            self.set_progress(0.94)
+
+            self.log(f"📊 5/6 Exporting FAT Allocation Excel -> {out_excel}...")
+            export_allocation_excel(
+                panels, summary_df, ext_session_df, ext_balance_df, room_summary_df,
+                internal_summary_df, external_summary_df, workload_df, audit_rows, out_excel
+            )
+            self.set_progress(0.97)
+
+            self.log(f"🧾 6/6 Writing FAT Audit Report -> {out_audit}...")
+            with open(out_audit, "w", encoding="utf-8") as audit_file:
+                audit_file.write(f"VIT SCORE FAT PANEL ALLOCATION AUDIT\nExam: {exam_title} | Semester: {semester}\n")
+                audit_file.write(f"Students: {total_projects} | Faculty: {total_faculty} | Panels: {len(panels)} | Rooms: {total_rooms}\n\n")
+                for item in audit_rows:
+                    audit_file.write(f"[{item['Status']}] {item['Check']}: {item['Details']}\n")
+                audit_file.write("\nINTERNAL EXAMINER SUMMARY\n" + internal_summary_df.to_string(index=False) + "\n")
+                audit_file.write("\nEXTERNAL EXAMINER SUMMARY\n" + external_summary_df.to_string(index=False) + "\n")
+                audit_file.write("\nEXTERNAL EXAMINER BALANCED STUDENT TOTALS\n" + ext_balance_df.to_string(index=False) + "\n")
+                audit_file.write("\nEXTERNAL EXAMINER SESSION SUMMARY\n" + ext_session_df.to_string(index=False) + "\n")
+                audit_file.write("\nFACULTY WORKLOAD\n" + workload_df.to_string(index=False))
+
+            self.set_progress(1.0)
+            self.log(f"✅ ALL DONE! All 6 files saved in: {output_dir}")
+            self.after(0, lambda: messagebox.showinfo(
+                "FAT Generation Complete",
+                f"Files generated for '{exam_title}' ({semester}) in:\n{output_dir}\n\n"
+                f"1. {os.path.basename(out_schedule_pdf)}\n"
+                f"2. {os.path.basename(out_summary_pdf)}\n"
+                f"3. {os.path.basename(out_schedule_docx)}\n"
+                f"4. {os.path.basename(out_summary_docx)}\n"
+                f"5. {os.path.basename(out_excel)}\n"
+                f"6. {os.path.basename(out_audit)}",
+            ))
+
+        except PermissionError as pe:
+            msg = f"Close open PDF/Word/Excel file and retry:\n{pe}"
+            self.log(f"❌ FILE LOCKED: {msg}")
+            self.after(0, lambda: messagebox.showerror("File Open Error", msg))
         except Exception as e:
-            st.error(f"Google Sheets connection error: {e}")
+            err_msg = str(e)
+            self.log(f"❌ ERROR: {err_msg}")
+            self.after(0, lambda: messagebox.showerror("FAT Processing Error", err_msg))
+        finally:
+            self.after(0, lambda: self.generate_btn.configure(state="normal", text="⚡ GENERATE FAT PDF & WORD FILES"))
+
+    def open_manual_allocation_editor(self, panels):
+        win = ctk.CTkToplevel(self)
+        win.title("FAT Allocation Preview & Manual Panel Editor")
+        win.geometry("1120x560")
+        win.transient(self)
+        ctk.CTkLabel(win, text="FAT ALLOCATION PREVIEW — double-click a row to edit Venue / Date / Time", font=("Segoe UI", 15, "bold")).pack(padx=12, pady=10)
+
+        frame = ctk.CTkFrame(win)
+        frame.pack(fill="both", expand=True, padx=12, pady=8)
+        cols = ("Panel", "Programme", "Project Type", "External Examiner", "Panel In-charge", "Date", "Session", "Time", "Venue", "Students")
+        tree = ttk.Treeview(frame, columns=cols, show="headings", height=17)
+        for col in cols:
+            tree.heading(col, text=col)
+            width = 82 if col in ("Panel", "Session", "Students") else 120
+            if col in ("Programme", "Project Type", "External Examiner", "Panel In-charge"):
+                width = 160
+            tree.column(col, width=width, anchor="center")
+        tree.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        scroll.pack(side="right", fill="y")
+        tree.configure(yscrollcommand=scroll.set)
+
+        def refresh():
+            tree.delete(*tree.get_children())
+            for p in panels:
+                tree.insert("", "end", iid=str(p["panel_no"]), values=(
+                    p["panel_no"], p["programme"], p["project_type"], p["ie_name"], p["pi_name"],
+                    p["exam_date"], p.get("session_name", ""), p["exam_time"], p["venue"], len(p["projects"]),
+                ))
+
+        panel_snapshot = {}
+
+        def edit_row(_event=None):
+            selected = tree.selection()
+            if not selected:
+                return
+            panel = next((x for x in panels if str(x["panel_no"]) == selected[0]), None)
+            if not panel:
+                return
+            for field, label in (
+                ("ie_norm", "External Examiner Name"),
+                ("pi_norm", "Panel In-charge Name"),
+                ("venue", "Venue"),
+                ("exam_date", "FAT Date"),
+                ("session_name", "Session (Session 1 / Session 2)"),
+                ("exam_time", "FAT Time"),
+            ):
+                value = simpledialog.askstring("Edit FAT Panel", f"Panel {panel['panel_no']} — {label}:", initialvalue=str(panel.get(field, "")), parent=win)
+                if value is None:
+                    panel.update(panel_snapshot)
+                    refresh()
+                    return
+                if not value.strip():
+                    messagebox.showwarning("Invalid value", f"{label} cannot be blank.", parent=win)
+                    panel.update(panel_snapshot)
+                    refresh()
+                    return
+                if field in ("ie_norm", "pi_norm"):
+                    panel[field] = " & ".join(normalize_name(part) for part in value.split("&") if part.strip())
+                    panel["ie_name" if field == "ie_norm" else "pi_name"] = value.strip()
+                else:
+                    panel[field] = value.strip()
+
+            issues = detect_fat_conflicts(panels)
+            if issues:
+                messagebox.showerror("FAT Conflict Detected", "Changes reverted due to conflicts:\n\n" + "\n".join(issues[:20]), parent=win)
+                panel.update(panel_snapshot)
+            refresh()
+
+        def begin_edit(event):
+            sel = tree.selection()
+            if sel:
+                target = next((x for x in panels if str(x["panel_no"]) == sel[0]), None)
+                if target:
+                    panel_snapshot.clear()
+                    panel_snapshot.update({k: target.get(k) for k in ("venue", "exam_date", "session_name", "exam_time", "ie_norm", "pi_norm", "ie_name", "pi_name")})
+            edit_row(event)
+
+        tree.bind("<Double-1>", begin_edit)
+        refresh()
+        button_row = ctk.CTkFrame(win, fg_color="transparent")
+        button_row.pack(pady=10)
+        ctk.CTkButton(button_row, text="Save Edits & Regenerate Reports", command=lambda: self.save_manual_edits(win)).pack(side="left", padx=8)
+        ctk.CTkButton(button_row, text="Close Preview", command=win.destroy).pack(side="left", padx=8)
+
+    def save_manual_edits(self, preview_window=None):
+        panels = getattr(self, "latest_panels", [])
+        if not panels:
+            messagebox.showwarning("No Allocation", "Generate an allocation first.")
+            return
+        issues = detect_fat_conflicts(panels)
+        if issues:
+            messagebox.showerror("FAT Conflict Detected", "Cannot save edited allocation:\n\n" + "\n".join(issues[:30]))
+            return
+        context = getattr(self, "latest_export_context", None)
+        if not context:
+            messagebox.showerror("Export Context Missing", "Generate the allocation again first.")
+            return
+        try:
+            rooms = context["rooms"]
+            faculty_erp_map = context.get("faculty_erp_map", {})
+            room_map = {r: {"panels": [], "projects": 0} for r in rooms}
+            summary_rows = []
+            for panel in panels:
+                room = panel.get("venue", "")
+                if room not in room_map:
+                    raise ValueError(f"Panel {panel['panel_no']} uses room '{room}', which is not in the uploaded Room List.")
+                short_type = "Off-Campus" if panel["project_type"] == "Off-Campus Internship" else "In-House"
+                room_map[room]["panels"].append(f"P-{panel['panel_no']} ({panel['programme']} - {short_type} | {panel['exam_date']} {panel.get('session_name', '')})")
+                room_map[room]["projects"] += len(panel["projects"])
+                summary_rows.append({
+                    "Panel_No": panel["panel_no"],
+                    "Programme": panel["programme"],
+                    "Project_Type": panel["project_type"],
+                    "Exam_Date": panel["exam_date"],
+                    "Session": panel.get("session_name", ""),
+                    "Exam_Time": panel["exam_time"],
+                    "Venue": room,
+                    "External_Examiner": panel["ie_name"],
+                    "Panel_Incharge": panel["pi_name"],
+                    "Number_of_Projects_Assigned": len(panel["projects"]),
+                })
+            summary_df = pd.DataFrame(summary_rows).sort_values("Panel_No").reset_index(drop=True)
+            ext_session_df = build_external_session_summary(panels)
+            ext_balance_df = build_external_total_balance_summary(panels)
+            room_summary_df = pd.DataFrame([
+                {"Venue": r, "Panels_Count": len(d["panels"]), "Panels_List": ", ".join(d["panels"]) if d["panels"] else "Unused", "Total_Projects": d["projects"]}
+                for r, d in room_map.items()
+            ])
+            internal_summary_df = build_examiner_summary_df(panels, role="internal", erp_map=faculty_erp_map)
+            external_summary_df = build_examiner_summary_df(panels, role="external", erp_map=faculty_erp_map)
+            workload_df = build_faculty_workload(panels)
+            audit_rows = [{"Status": "PASS", "Check": "Manual FAT review", "Details": "Revalidated all single-session internal, guide, and room rules."}]
+            c = context
+            export_schedule_pdf(panels, c["logo"], c["semester"], c["exam_title"], c["schedule_pdf"])
+            export_summary_pdf(
+                panels, summary_df, ext_session_df, ext_balance_df, room_summary_df,
+                internal_summary_df, external_summary_df,
+                c["total_projects"], c["total_faculty"], len(rooms), c["logo"], c["semester"], c["exam_title"], c["summary_pdf"]
+            )
+            export_schedule_docx(panels, c["logo"], c["semester"], c["exam_title"], c["schedule_docx"])
+            export_summary_docx(
+                panels, summary_df, ext_session_df, ext_balance_df, room_summary_df,
+                internal_summary_df, external_summary_df,
+                c["total_projects"], c["total_faculty"], len(rooms), c["logo"], c["semester"], c["exam_title"], c["summary_docx"]
+            )
+            export_allocation_excel(
+                panels, summary_df, ext_session_df, ext_balance_df, room_summary_df,
+                internal_summary_df, external_summary_df, workload_df, audit_rows, c["excel"]
+            )
+            with open(c["audit"], "w", encoding="utf-8") as f:
+                f.write(f"MANUALLY UPDATED FAT AUDIT\nExam: {c['exam_title']} | Semester: {c['semester']}\n")
+                for row in audit_rows:
+                    f.write(f"[{row['Status']}] {row['Check']}: {row['Details']}\n")
+                f.write("\nINTERNAL EXAMINER SUMMARY\n" + internal_summary_df.to_string(index=False) + "\n")
+                f.write("\nEXTERNAL EXAMINER SUMMARY\n" + external_summary_df.to_string(index=False) + "\n")
+                f.write("\nEXTERNAL EXAMINER BALANCED STUDENT TOTALS\n" + ext_balance_df.to_string(index=False) + "\n")
+                f.write("\nEXTERNAL EXAMINER SESSION SUMMARY\n" + ext_session_df.to_string(index=False) + "\n")
+                f.write("\nFACULTY WORKLOAD\n" + workload_df.to_string(index=False))
+            messagebox.showinfo("Saved", "Manual FAT edits validated and all output files regenerated.")
+            if preview_window is not None:
+                preview_window.destroy()
+        except Exception as exc:
+            messagebox.showerror("Save Failed", str(exc))
+
+    def open_latest_preview(self):
+        if not getattr(self, "latest_panels", None):
+            messagebox.showinfo("FAT Preview", "Generate a FAT allocation first.")
+            return
+        self.open_manual_allocation_editor(self.latest_panels)
+
+    def reset_all(self):
+        self.sub_file_path = None
+        self.fac_file_path = None
+        self.logo_file_path = None
+        self.room_file_path = None
+        self.prog_sched_file_path = None
+        self.output_dir = None
+        self.latest_panels = []
+
+        self.sub_label.configure(text="No student file selected", text_color="#b8b8d1")
+        self.fac_label.configure(text="2 Sheets: External & Internal Examiner", text_color="#b8b8d1")
+        self.logo_label.configure(text="No logo selected (PNG/JPG)", text_color="#b8b8d1")
+        self.room_label.configure(text="No room list (XLSX/CSV/TXT)", text_color="#b8b8d1")
+        self.prog_sched_label.configure(text="Programme, Review Date, Session 1 & Session 2 (XLSX/CSV)", text_color="#b8b8d1")
+        self.out_dir_label.configure(text="Same folder as script (click to browse & choose)", text_color="#b8b8d1")
+
+        self.sem_entry.delete(0, "end")
+        self.title_entry.delete(0, "end")
+        self.title_entry.insert(0, DEFAULT_EXAM_TITLE)
+        self.focus()
+
+        self.set_progress(0)
+        self.status_box.delete("1.0", "end")
+        self.log("🔄 Reset complete. Ready for FAT files.")
+
+    def toggle_theme(self):
+        if self.theme_switch.get() == 1:
+            ctk.set_appearance_mode("dark")
+            self.configure(fg_color=self.bg_main)
+        else:
+            ctk.set_appearance_mode("light")
+            self.configure(fg_color="#f3e8ff")
+
+
+if __name__ == "__main__":
+    app = VITFATSchedulerGUI()
+    app.mainloop()
