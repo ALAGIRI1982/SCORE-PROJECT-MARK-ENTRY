@@ -2173,6 +2173,123 @@ with tab_admin:
             except Exception:
                 st.info("Consolidated 4-mark view will appear automatically once `guide_criteria` is uploaded.")
 
+            # --- ADMIN-ONLY: GROUP & EMAIL PANEL REMARKS TO GUIDES ---
+            st.markdown(
+                '<div class="section-card"><h3>📧 Email Grouped Panel Remarks to Guides (Admin Only)</h3></div>',
+                unsafe_allow_html=True,
+            )
+
+            email_review = st.selectbox(
+                "Select Review to Email Remarks From",
+                options=REVIEW_OPTIONS,
+                index=REVIEW_OPTIONS.index(active_review_global) if active_review_global in REVIEW_OPTIONS else 0,
+                key="admin_email_review_select",
+            )
+
+            marks_for_email = db.read_marks(is_guide=False, review_name=email_review)
+            guides_for_email = db.read_guides()
+
+            if marks_for_email.empty:
+                st.info(f"No panel marks/remarks saved yet for {email_review}.")
+            elif students_master.empty or guides_for_email.empty:
+                st.warning("Students or Guides master data is missing in Supabase.")
+            else:
+                guides_tmp = guides_for_email.copy()
+                guides_tmp["ERP_Norm"] = guides_tmp["Guide_ERP"].apply(norm_erp)
+                guide_email_map = dict(zip(guides_tmp["ERP_Norm"], guides_tmp["Guide_Email"].astype(str).str.strip()))
+                guide_name_map = dict(zip(guides_tmp["ERP_Norm"], guides_tmp["Guide_Name"].astype(str).str.strip()))
+
+                stu_tmp = students_master.copy()
+                stu_tmp["Reg_Norm"] = stu_tmp["Reg_No"].astype(str).str.strip().str.upper()
+                stu_tmp["ERP_Norm"] = stu_tmp.apply(
+                    lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
+                    axis=1,
+                )
+                stu_meta = stu_tmp[["Reg_Norm", "Project_Title", "ERP_Norm"]].drop_duplicates(subset=["Reg_Norm"])
+
+                merged = marks_for_email.copy()
+                merged["Reg_Norm"] = merged["Reg_No"].astype(str).str.strip().str.upper()
+                merged = merged.merge(stu_meta, on="Reg_Norm", how="left")
+                merged = merged[merged["ERP_Norm"].fillna("").str.strip() != ""]
+
+                if merged.empty:
+                    st.warning("No remarks could be matched to a Guide ERP ID.")
+                else:
+                    grouped = list(merged.groupby("ERP_Norm"))
+                    st.caption(f"Ready to email **{len(grouped)}** guide(s) for **{email_review}**.")
+
+                    if st.button(
+                        f"📨 Send {email_review} Remarks to ALL Guides ({len(grouped)})",
+                        type="primary",
+                        key="admin_send_all_guides",
+                    ):
+                        sent_count, skipped = 0, []
+                        with st.spinner("Sending grouped emails to guides..."):
+                            for g_erp, g_df in grouped:
+                                g_email = guide_email_map.get(g_erp, "")
+                                g_name = guide_name_map.get(g_erp, "")
+                                if not g_email or "@" not in g_email:
+                                    skipped.append(f"{g_erp} (no valid email)")
+                                    continue
+                                try:
+                                    send_guide_remarks_email(
+                                        guide_email=g_email,
+                                        guide_name=g_name,
+                                        guide_erp=g_erp,
+                                        review_name=email_review,
+                                        student_rows=g_df.to_dict("records"),
+                                    )
+                                    sent_count += 1
+                                except Exception as mail_err:
+                                    skipped.append(f"{g_erp} ({mail_err})")
+                        db.append_audit(
+                            "GUIDE_REMARKS_EMAILED_ALL",
+                            admin_actor,
+                            "",
+                            "",
+                            f"Review={email_review}; Sent={sent_count}; Skipped={len(skipped)}",
+                        )
+                        st.success(f"✅ Sent emails to {sent_count} guide(s).")
+                        if skipped:
+                            st.warning("Skipped / Failed:\n- " + "\n- ".join(skipped))
+
+                    for g_erp, g_df in grouped:
+                        g_email = guide_email_map.get(g_erp, "")
+                        g_name = guide_name_map.get(g_erp, "") or f"ERP {g_erp}"
+                        with st.expander(f"{g_name} (ERP: {g_erp}) — {len(g_df)} student(s) • {g_email or 'No Email'}"):
+                            st.dataframe(
+                                g_df[[c for c in ["Reg_No", "Student_Name", "Panel_No", "Project_Type", "Status", "Remarks"] if c in g_df.columns]],
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+                            target_email = st.text_input(
+                                "Guide Email",
+                                value=g_email,
+                                key=f"adm_gemail_{email_review}_{g_erp}",
+                            ).strip()
+                            if st.button(f"Send Email to {g_name}", key=f"adm_gsend_{email_review}_{g_erp}"):
+                                if not target_email or "@" not in target_email:
+                                    st.error("Enter a valid email address.")
+                                else:
+                                    try:
+                                        send_guide_remarks_email(
+                                            guide_email=target_email,
+                                            guide_name=g_name,
+                                            guide_erp=g_erp,
+                                            review_name=email_review,
+                                            student_rows=g_df.to_dict("records"),
+                                        )
+                                        db.append_audit(
+                                            "GUIDE_REMARKS_EMAILED",
+                                            admin_actor,
+                                            "",
+                                            g_erp,
+                                            f"Review={email_review}; To={target_email}",
+                                        )
+                                        st.success(f"✅ Sent {email_review} remarks to {target_email}!")
+                                    except Exception as mail_err:
+                                        st.error(f"Failed to send email: {mail_err}")
+
             # --- UNLOCK CONTROLS ---
             if not submitted_df.empty:
                 st.markdown(f"#### Unlock a Submitted Panel ({active_review_global})")
