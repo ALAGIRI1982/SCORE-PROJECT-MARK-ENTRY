@@ -1942,6 +1942,131 @@ with tab_admin:
                     st.cache_data.clear()
                     st.rerun()
 
+            # --- PENDING / NOT POSTED TRACKER (ALL 4 EVALUATIONS) ---
+            st.markdown(
+                '<div class="section-card-amber"><h3>⏳ Not Posted / Pending Details — All 4 Evaluations</h3></div>',
+                unsafe_allow_html=True,
+            )
+
+            guides_master = db.read_guides()
+            pending_sheets: dict[str, pd.DataFrame] = {}
+
+            # 1–3. Pending Panels for Review 1, Review 2, Final Review
+            for rname in REVIEW_OPTIONS:
+                sub_r = db.read_submitted_panels(review_name=rname)
+                marks_r = db.read_marks(is_guide=False, review_name=rname)
+                sub_r_norms = (
+                    set(sub_r["Panel_No"].apply(norm_panel).tolist())
+                    if not sub_r.empty
+                    else set()
+                )
+                pend_r = (
+                    panels_df[~panels_df["Panel_No"].apply(norm_panel).isin(sub_r_norms)].copy()
+                    if not panels_df.empty
+                    else pd.DataFrame()
+                )
+                if not pend_r.empty:
+                    def _r_counts(p_no_raw, _marks=marks_r):
+                        p_norm = norm_panel(p_no_raw)
+                        tot_s = (
+                            int((students_master["Panel_No"].apply(norm_panel) == p_norm).sum())
+                            if not students_master.empty
+                            else 0
+                        )
+                        eval_s = (
+                            int((_marks["Panel_No"].apply(norm_panel) == p_norm).sum())
+                            if not _marks.empty
+                            else 0
+                        )
+                        return f"{eval_s} / {tot_s}"
+
+                    pend_r["Evaluated / Total"] = pend_r["Panel_No"].apply(_r_counts)
+                    keep_cols = [
+                        c for c in ["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot", "Evaluated / Total"]
+                        if c in pend_r.columns
+                    ]
+                    pend_r = pend_r[keep_cols]
+                pending_sheets[f"Pending_{rname.replace(' ', '_')}"] = pend_r
+
+            # 4. Pending Guides (Guide Mark Entry)
+            guide_marks_all = db.read_marks(is_guide=True)
+            sub_g_norms = (
+                set(submitted_guide_df["Guide_ERP"].apply(norm_erp).tolist())
+                if not submitted_guide_df.empty
+                else set()
+            )
+            if not guides_master.empty:
+                pend_g = guides_master[
+                    ~guides_master["Guide_ERP"].apply(norm_erp).isin(sub_g_norms)
+                ].copy()
+                if not pend_g.empty:
+                    stu_erp_series = (
+                        students_master.apply(
+                            lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
+                            axis=1,
+                        )
+                        if not students_master.empty
+                        else pd.Series(dtype=str)
+                    )
+
+                    def _g_counts(erp_raw):
+                        e_norm = norm_erp(erp_raw)
+                        tot_s = int((stu_erp_series == e_norm).sum()) if not stu_erp_series.empty else 0
+                        eval_s = (
+                            int((guide_marks_all["Guide_ERP"].apply(norm_erp) == e_norm).sum())
+                            if not guide_marks_all.empty and "Guide_ERP" in guide_marks_all.columns
+                            else 0
+                        )
+                        return f"{eval_s} / {tot_s}"
+
+                    pend_g["Evaluated / Total"] = pend_g["Guide_ERP"].apply(_g_counts)
+                    g_keep_cols = [
+                        c for c in ["Guide_ERP", "Guide_Name", "Guide_Email", "Evaluated / Total"]
+                        if c in pend_g.columns
+                    ]
+                    pend_g = pend_g[g_keep_cols]
+            else:
+                pend_g = pd.DataFrame()
+            pending_sheets["Pending_Guide"] = pend_g
+
+            # Single Excel download containing all 4 pending lists
+            def _make_pending_excel(sheets_dict: dict[str, pd.DataFrame]) -> bytes:
+                buf = io.BytesIO()
+                with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+                    for sname, sdf in sheets_dict.items():
+                        _strip_tz(sdf).to_excel(writer, index=False, sheet_name=sname[:31])
+                buf.seek(0)
+                return buf.getvalue()
+
+            st.download_button(
+                "⬇️ Download All 4 Not-Posted Lists (.xlsx)",
+                data=_make_pending_excel(pending_sheets),
+                file_name=f"VIT_SCORE_Not_Posted_All_4_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="dl_all_4_pending",
+            )
+
+            # Interactive 4-tab viewer inside Admin
+            p_tab1, p_tab2, p_tab3, p_tab4 = st.tabs(
+                [
+                    f"Review 1 ({len(pending_sheets['Pending_Review_1'])})",
+                    f"Review 2 ({len(pending_sheets['Pending_Review_2'])})",
+                    f"Final Review ({len(pending_sheets['Pending_Final_Review'])})",
+                    f"Guide Entry ({len(pending_sheets['Pending_Guide'])})",
+                ]
+            )
+            for tab_obj, key_name in zip(
+                [p_tab1, p_tab2, p_tab3, p_tab4],
+                ["Pending_Review_1", "Pending_Review_2", "Pending_Final_Review", "Pending_Guide"],
+            ):
+                with tab_obj:
+                    df_view = pending_sheets[key_name]
+                    if df_view.empty:
+                        st.success("🎉 All entries have been submitted and locked!")
+                    else:
+                        st.dataframe(df_view, use_container_width=True, hide_index=True)
+
             try:
                 summary_df = db.read_consolidated_summary()
                 with st.expander("👀 Preview Consolidated 4-Mark Summary (R1 + R2 + Final Totals + All Guide Rubrics)"):
