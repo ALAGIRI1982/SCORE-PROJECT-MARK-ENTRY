@@ -1,155 +1,177 @@
-"""Supabase (PostgreSQL) backend drop-in replacement for Google Sheets in VIT SCORE."""
+"""Supabase (PostgreSQL) database abstraction layer for VIT SCORE Portal."""
 import json
-from datetime import datetime
 import pandas as pd
 import streamlit as st
 from sqlalchemy import create_engine, text
 
+
 @st.cache_resource
 def get_engine():
-    db_url = st.secrets["DATABASE_URL"]
-    # Ensure SQLAlchemy uses psycopg2
+    db_url = str(st.secrets.get("DATABASE_URL", "")).strip()
+    if not db_url:
+        raise ValueError("DATABASE_URL is missing in Streamlit secrets (.streamlit/secrets.toml).")
+
+    # Force psycopg2 driver (prevents SQLAlchemy 2.0 on Python 3.14 from importing psycopg3)
     if db_url.startswith("postgres://"):
-        db_url = db_url.replace("postgres://", "postgresql://", 1)
-    return create_engine(db_url, pool_pre_ping=True, pool_size=5, max_overflow=10)
+        db_url = db_url.replace("postgres://", "postgresql+psycopg2://", 1)
+    elif db_url.startswith("postgresql://"):
+        db_url = db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+
+    return create_engine(
+        db_url,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=10,
+        connect_args={"connect_timeout": 5},
+    )
 
 
-def _table_to_df(query: str, params: dict | None = None, default_cols=None) -> pd.DataFrame:
+def _table_to_df(query: str, params: dict | None = None) -> pd.DataFrame:
     with get_engine().connect() as conn:
-        df = pd.read_sql(text(query), conn, params=params or {})
-    if default_cols:
-        for c in default_cols:
-            if c not in df.columns:
-                df[c] = ""
-    return df
+        result = conn.execute(text(query), params or {})
+        rows = result.fetchall()
+        cols = list(result.keys())
+        return pd.DataFrame(rows, columns=cols)
 
 
-# --- Configuration / Master Tables ---
+def _expand_jsonb_scores(df: pd.DataFrame) -> pd.DataFrame:
+    """Flatten JSONB `scores` column into top-level criterion columns for UI & Excel exports."""
+    if df.empty or "scores" not in df.columns:
+        return df
+    expanded_rows = []
+    for _, row in df.iterrows():
+        base = row.drop("scores").to_dict()
+        raw_scores = row.get("scores")
+        if isinstance(raw_scores, str):
+            try:
+                raw_scores = json.loads(raw_scores)
+            except Exception:
+                raw_scores = {}
+        if isinstance(raw_scores, dict):
+            base.update(raw_scores)
+        expanded_rows.append(base)
+    return pd.DataFrame(expanded_rows)
+
+
+# ---------------------------------------------------------
+# READ HELPERS
+# ---------------------------------------------------------
 def read_panels() -> pd.DataFrame:
     return _table_to_df(
         'SELECT panel_no AS "Panel_No", incharge_name AS "Incharge_Name", '
         'incharge_username AS "Incharge_Username", venue AS "Venue", slot AS "Slot" '
-        'FROM panels ORDER BY panel_no',
-        default_cols=["Panel_No", "Incharge_Name", "Incharge_Username", "Venue", "Slot"],
+        "FROM panels ORDER BY panel_no"
     )
 
 
-def read_students(panel_no: str | None = None, guide_erp: str | None = None) -> pd.DataFrame:
-    base = (
+def read_students(panel_no: str | None = None) -> pd.DataFrame:
+    if panel_no is not None:
+        return _table_to_df(
+            'SELECT panel_no AS "Panel_No", reg_no AS "Reg_No", student_name AS "Student_Name", '
+            'project_type AS "Project_Type", project_title AS "Project_Title", '
+            'guide_erp AS "Guide_ERP", guide_name AS "Guide_Name" '
+            "FROM students WHERE panel_no = :p ORDER BY reg_no",
+            {"p": str(panel_no).strip()},
+        )
+    return _table_to_df(
         'SELECT panel_no AS "Panel_No", reg_no AS "Reg_No", student_name AS "Student_Name", '
         'project_type AS "Project_Type", project_title AS "Project_Title", '
-        'guide_erp AS "Guide_ERP", guide_name AS "Guide_Name" FROM students'
+        'guide_erp AS "Guide_ERP", guide_name AS "Guide_Name" '
+        "FROM students ORDER BY panel_no, reg_no"
     )
-    if panel_no:
-        return _table_to_df(f"{base} WHERE panel_no = :p ORDER BY reg_no", {"p": panel_no})
-    if guide_erp:
-        return _table_to_df(f"{base} WHERE guide_erp = :g ORDER BY reg_no", {"g": guide_erp})
-    return _table_to_df(f"{base} ORDER BY panel_no, reg_no")
 
 
 def read_criteria(is_guide: bool = False) -> pd.DataFrame:
-    tbl = "guide_criteria" if is_guide else "panel_criteria"
+    table = "guide_criteria" if is_guide else "panel_criteria"
     return _table_to_df(
         f'SELECT project_type AS "Project_Type", criterion_id AS "Criterion_ID", '
-        f'criterion_name AS "Criterion_Name", max_marks AS "Max_Marks" FROM {tbl} '
-        f'ORDER BY project_type, criterion_id',
-        default_cols=["Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"],
+        f'criterion_name AS "Criterion_Name", max_marks AS "Max_Marks" '
+        f"FROM {table} ORDER BY project_type, criterion_id"
     )
 
 
 def read_guides() -> pd.DataFrame:
     return _table_to_df(
-        'SELECT guide_erp AS "Guide_ERP", guide_name AS "Guide_Name", guide_email AS "Guide_Email" '
-        'FROM guides ORDER BY guide_erp',
-        default_cols=["Guide_ERP", "Guide_Name", "Guide_Email"],
+        'SELECT guide_erp AS "Guide_ERP", guide_name AS "Guide_Name", '
+        'guide_email AS "Guide_Email" FROM guides ORDER BY guide_erp'
     )
 
 
-def replace_table_df(table_name: str, df: pd.DataFrame):
-    """Atomic truncate + bulk insert (used by Admin Step 2 Save)."""
-    rename_map = {
-        "Panel_No": "panel_no",
-        "Incharge_Name": "incharge_name",
-        "Incharge_Username": "incharge_username",
-        "Venue": "venue",
-        "Slot": "slot",
-        "Reg_No": "reg_no",
-        "Student_Name": "student_name",
-        "Project_Type": "project_type",
-        "Project_Title": "project_title",
-        "Guide_ERP": "guide_erp",
-        "Guide_Name": "guide_name",
-        "Guide_Email": "guide_email",
-        "Criterion_ID": "criterion_id",
-        "Criterion_Name": "criterion_name",
-        "Max_Marks": "max_marks",
-    }
-    clean_df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns}).copy()
-    with get_engine().begin() as conn:
-        conn.execute(text(f"TRUNCATE TABLE {table_name}"))
-        if not clean_df.empty:
-            clean_df.to_sql(table_name, conn, if_exists="append", index=False)
+def read_marks(project_type: str | None = None, is_guide: bool = False) -> pd.DataFrame:
+    table = "guide_marks" if is_guide else "panel_marks"
+    if is_guide:
+        select_cols = (
+            'guide_erp AS "Guide_ERP", guide_name AS "Guide_Name", panel_no AS "Panel_No", '
+            'reg_no AS "Reg_No", student_name AS "Student_Name", project_type AS "Project_Type", '
+            'status AS "Status", total_marks AS "Total_Marks", remarks AS "Remarks", '
+            'updated_by AS "Updated_By", updated_at AS "Updated_At", scores'
+        )
+    else:
+        select_cols = (
+            'panel_no AS "Panel_No", reg_no AS "Reg_No", student_name AS "Student_Name", '
+            'project_type AS "Project_Type", status AS "Status", total_marks AS "Total_Marks", '
+            'remarks AS "Remarks", updated_by AS "Updated_By", updated_at AS "Updated_At", scores'
+        )
+
+    if project_type:
+        df = _table_to_df(
+            f"SELECT {select_cols} FROM {table} WHERE project_type = :pt ORDER BY panel_no, reg_no",
+            {"pt": project_type},
+        )
+    else:
+        df = _table_to_df(f"SELECT {select_cols} FROM {table} ORDER BY panel_no, reg_no")
+    return _expand_jsonb_scores(df)
 
 
-# --- Portal Settings ---
+def read_submitted_panels() -> pd.DataFrame:
+    return _table_to_df(
+        'SELECT panel_no AS "Panel_No", submitted_by AS "Submitted_By", '
+        'submitted_at AS "Submitted_At" FROM submitted_panels ORDER BY panel_no'
+    )
+
+
+def read_submitted_guides() -> pd.DataFrame:
+    return _table_to_df(
+        'SELECT guide_erp AS "Guide_ERP", guide_name AS "Guide_Name", '
+        'submitted_by AS "Submitted_By", submitted_at AS "Submitted_At" '
+        "FROM submitted_guides ORDER BY guide_erp"
+    )
+
+
+def read_audit_log() -> pd.DataFrame:
+    return _table_to_df(
+        'SELECT id AS "ID", event_type AS "Event_Type", actor AS "Actor", '
+        'panel_no AS "Panel_No", reg_no AS "Reg_No", details AS "Details", '
+        'created_at AS "Created_At" FROM audit_log ORDER BY id DESC'
+    )
+
+
 def is_guide_entry_enabled() -> bool:
     df = _table_to_df(
         "SELECT value FROM portal_settings WHERE setting_key = 'GUIDE_ENTRY_ENABLED'"
     )
     if df.empty:
         return False
-    return str(df.iloc[0]["value"]).strip().upper() in {"TRUE", "1", "YES", "ENABLED"}
+    return str(df.iloc[0]["value"]).strip().lower() in ("true", "1", "yes", "enabled")
 
 
-def set_guide_entry_enabled(enabled: bool, actor: str):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+# ---------------------------------------------------------
+# WRITE / UPSERT HELPERS
+# ---------------------------------------------------------
+def set_guide_entry_enabled(enabled: bool, actor: str = "admin"):
+    val = "true" if enabled else "false"
     with get_engine().begin() as conn:
         conn.execute(
             text(
                 """
                 INSERT INTO portal_settings (setting_key, value, updated_by, updated_at)
-                VALUES ('GUIDE_ENTRY_ENABLED', :val, :actor, :ts)
-                ON CONFLICT (setting_key)
-                DO UPDATE SET value = EXCLUDED.value,
-                              updated_by = EXCLUDED.updated_by,
-                              updated_at = EXCLUDED.updated_at
+                VALUES ('GUIDE_ENTRY_ENABLED', :val, :actor, NOW())
+                ON CONFLICT (setting_key) DO UPDATE
+                SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = NOW()
                 """
             ),
-            {"val": "TRUE" if enabled else "FALSE", "actor": actor, "ts": now_str},
+            {"val": val, "actor": actor},
         )
-
-
-# --- Marks Read / Upsert (JSONB Criteria Scores) ---
-def read_marks(project_type: str | None = None, is_guide: bool = False) -> pd.DataFrame:
-    tbl = "guide_marks" if is_guide else "panel_marks"
-    sql = f"SELECT * FROM {tbl}"
-    params = {}
-    if project_type:
-        sql += " WHERE project_type = :pt"
-        params["pt"] = project_type
-
-    df = _table_to_df(sql, params)
-    if df.empty:
-        return pd.DataFrame()
-
-    # Expand JSONB scores dictionary into flat criterion columns
-    score_cols = df["scores"].apply(lambda s: s if isinstance(s, dict) else json.loads(s or "{}"))
-    expanded = pd.json_normalize(score_cols)
-    base_cols = {
-        "guide_erp": "Guide_ERP",
-        "guide_name": "Guide_Name",
-        "panel_no": "Panel_No",
-        "reg_no": "Reg_No",
-        "student_name": "Student_Name",
-        "project_type": "Project_Type",
-        "status": "Status",
-        "total_marks": "Total_Marks",
-        "remarks": "Remarks",
-        "updated_by": "Updated_By",
-        "updated_at": "Updated_At",
-    }
-    out = df[[c for c in base_cols if c in df.columns]].rename(columns=base_cols)
-    return pd.concat([out.reset_index(drop=True), expanded.reset_index(drop=True)], axis=1)
 
 
 def upsert_panel_mark(record: dict, scores: dict):
@@ -157,37 +179,33 @@ def upsert_panel_mark(record: dict, scores: dict):
         conn.execute(
             text(
                 """
-                INSERT INTO panel_marks (
-                    reg_no, panel_no, student_name, project_type, status,
-                    scores, total_marks, remarks, updated_by, updated_at
-                )
-                VALUES (
-                    :reg_no, :panel_no, :student_name, :project_type, :status,
-                    CAST(:scores AS jsonb), :total_marks, :remarks, :updated_by, :updated_at
-                )
+                INSERT INTO panel_marks
+                    (panel_no, reg_no, student_name, project_type, status, total_marks, remarks, updated_by, updated_at, scores)
+                VALUES
+                    (:panel_no, :reg_no, :student_name, :project_type, :status, :total_marks, :remarks, :updated_by, :updated_at, CAST(:scores AS JSONB))
                 ON CONFLICT (reg_no) DO UPDATE SET
-                    panel_no     = EXCLUDED.panel_no,
+                    panel_no = EXCLUDED.panel_no,
                     student_name = EXCLUDED.student_name,
                     project_type = EXCLUDED.project_type,
-                    status       = EXCLUDED.status,
-                    scores       = EXCLUDED.scores,
-                    total_marks  = EXCLUDED.total_marks,
-                    remarks      = EXCLUDED.remarks,
-                    updated_by   = EXCLUDED.updated_by,
-                    updated_at   = EXCLUDED.updated_at
+                    status = EXCLUDED.status,
+                    total_marks = EXCLUDED.total_marks,
+                    remarks = EXCLUDED.remarks,
+                    updated_by = EXCLUDED.updated_by,
+                    updated_at = EXCLUDED.updated_at,
+                    scores = EXCLUDED.scores
                 """
             ),
             {
-                "reg_no": str(record["Reg_No"]).strip().upper(),
-                "panel_no": str(record["Panel_No"]).strip(),
-                "student_name": str(record["Student_Name"]).strip(),
-                "project_type": str(record["Project_Type"]).strip(),
-                "status": str(record["Status"]).strip().upper(),
+                "panel_no": str(record.get("Panel_No", "")),
+                "reg_no": str(record.get("Reg_No", "")),
+                "student_name": str(record.get("Student_Name", "")),
+                "project_type": str(record.get("Project_Type", "")),
+                "status": str(record.get("Status", "")),
+                "total_marks": str(record.get("Total_Marks", "")),
+                "remarks": str(record.get("Remarks", "")),
+                "updated_by": str(record.get("Updated_By", "")),
+                "updated_at": str(record.get("Updated_At", "")),
                 "scores": json.dumps(scores),
-                "total_marks": str(record["Total_Marks"]),
-                "remarks": str(record["Remarks"]).strip(),
-                "updated_by": str(record["Updated_By"]),
-                "updated_at": str(record["Updated_At"]),
             },
         )
 
@@ -197,143 +215,127 @@ def upsert_guide_mark(record: dict, scores: dict):
         conn.execute(
             text(
                 """
-                INSERT INTO guide_marks (
-                    reg_no, guide_erp, guide_name, panel_no, student_name,
-                    project_type, status, scores, total_marks, remarks, updated_by, updated_at
-                )
-                VALUES (
-                    :reg_no, :guide_erp, :guide_name, :panel_no, :student_name,
-                    :project_type, :status, CAST(:scores AS jsonb), :total_marks, :remarks,
-                    :updated_by, :updated_at
-                )
+                INSERT INTO guide_marks
+                    (guide_erp, guide_name, panel_no, reg_no, student_name, project_type, status, total_marks, remarks, updated_by, updated_at, scores)
+                VALUES
+                    (:guide_erp, :guide_name, :panel_no, :reg_no, :student_name, :project_type, :status, :total_marks, :remarks, :updated_by, :updated_at, CAST(:scores AS JSONB))
                 ON CONFLICT (reg_no) DO UPDATE SET
-                    guide_erp    = EXCLUDED.guide_erp,
-                    guide_name   = EXCLUDED.guide_name,
-                    panel_no     = EXCLUDED.panel_no,
+                    guide_erp = EXCLUDED.guide_erp,
+                    guide_name = EXCLUDED.guide_name,
+                    panel_no = EXCLUDED.panel_no,
                     student_name = EXCLUDED.student_name,
                     project_type = EXCLUDED.project_type,
-                    status       = EXCLUDED.status,
-                    scores       = EXCLUDED.scores,
-                    total_marks  = EXCLUDED.total_marks,
-                    remarks      = EXCLUDED.remarks,
-                    updated_by   = EXCLUDED.updated_by,
-                    updated_at   = EXCLUDED.updated_at
+                    status = EXCLUDED.status,
+                    total_marks = EXCLUDED.total_marks,
+                    remarks = EXCLUDED.remarks,
+                    updated_by = EXCLUDED.updated_by,
+                    updated_at = EXCLUDED.updated_at,
+                    scores = EXCLUDED.scores
                 """
             ),
             {
-                "reg_no": str(record["Reg_No"]).strip().upper(),
-                "guide_erp": str(record["Guide_ERP"]).strip(),
-                "guide_name": str(record["Guide_Name"]).strip(),
-                "panel_no": str(record["Panel_No"]).strip(),
-                "student_name": str(record["Student_Name"]).strip(),
-                "project_type": str(record["Project_Type"]).strip(),
-                "status": str(record["Status"]).strip().upper(),
+                "guide_erp": str(record.get("Guide_ERP", "")),
+                "guide_name": str(record.get("Guide_Name", "")),
+                "panel_no": str(record.get("Panel_No", "")),
+                "reg_no": str(record.get("Reg_No", "")),
+                "student_name": str(record.get("Student_Name", "")),
+                "project_type": str(record.get("Project_Type", "")),
+                "status": str(record.get("Status", "")),
+                "total_marks": str(record.get("Total_Marks", "")),
+                "remarks": str(record.get("Remarks", "")),
+                "updated_by": str(record.get("Updated_By", "")),
+                "updated_at": str(record.get("Updated_At", "")),
                 "scores": json.dumps(scores),
-                "total_marks": str(record["Total_Marks"]),
-                "remarks": str(record["Remarks"]).strip(),
-                "updated_by": str(record["Updated_By"]),
-                "updated_at": str(record["Updated_At"]),
             },
         )
 
 
-# --- Submissions & Locks ---
-def read_submitted_panels() -> pd.DataFrame:
-    return _table_to_df(
-        'SELECT panel_no AS "Panel_No", submitted_by AS "Submitted_By", '
-        'submitted_at AS "Submitted_At", status AS "Status" FROM submitted_panels',
-        default_cols=["Panel_No", "Submitted_By", "Submitted_At", "Status"],
-    )
-
-
-def submit_panel(panel_no: str, actor: str):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+def submit_panel(panel_no: str, submitted_by: str):
     with get_engine().begin() as conn:
         conn.execute(
             text(
                 """
-                INSERT INTO submitted_panels (panel_no, submitted_by, submitted_at, status)
-                VALUES (:p, :actor, :ts, 'SUBMITTED')
-                ON CONFLICT (panel_no) DO UPDATE SET
-                    submitted_by = EXCLUDED.submitted_by,
-                    submitted_at = EXCLUDED.submitted_at,
-                    status = 'SUBMITTED'
+                INSERT INTO submitted_panels (panel_no, submitted_by, submitted_at)
+                VALUES (:panel_no, :submitted_by, NOW())
+                ON CONFLICT (panel_no) DO UPDATE
+                SET submitted_by = EXCLUDED.submitted_by, submitted_at = NOW()
                 """
             ),
-            {"p": panel_no, "actor": actor, "ts": now_str},
+            {"panel_no": str(panel_no), "submitted_by": str(submitted_by)},
         )
 
 
 def unlock_panel(panel_no: str):
     with get_engine().begin() as conn:
-        conn.execute(text("DELETE FROM submitted_panels WHERE panel_no = :p"), {"p": panel_no})
+        conn.execute(
+            text("DELETE FROM submitted_panels WHERE panel_no = :panel_no"),
+            {"panel_no": str(panel_no)},
+        )
 
 
-def read_submitted_guides() -> pd.DataFrame:
-    return _table_to_df(
-        'SELECT guide_erp AS "Guide_ERP", guide_name AS "Guide_Name", '
-        'submitted_by AS "Submitted_By", submitted_at AS "Submitted_At", status AS "Status" '
-        'FROM submitted_guides',
-        default_cols=["Guide_ERP", "Guide_Name", "Submitted_By", "Submitted_At", "Status"],
-    )
-
-
-def submit_guide(guide_erp: str, guide_name: str, actor: str):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+def submit_guide(guide_erp: str, guide_name: str, submitted_by: str):
     with get_engine().begin() as conn:
         conn.execute(
             text(
                 """
-                INSERT INTO submitted_guides (guide_erp, guide_name, submitted_by, submitted_at, status)
-                VALUES (:g, :gn, :actor, :ts, 'SUBMITTED')
-                ON CONFLICT (guide_erp) DO UPDATE SET
-                    guide_name   = EXCLUDED.guide_name,
-                    submitted_by = EXCLUDED.submitted_by,
-                    submitted_at = EXCLUDED.submitted_at,
-                    status       = 'SUBMITTED'
+                INSERT INTO submitted_guides (guide_erp, guide_name, submitted_by, submitted_at)
+                VALUES (:guide_erp, :guide_name, :submitted_by, NOW())
+                ON CONFLICT (guide_erp) DO UPDATE
+                SET guide_name = EXCLUDED.guide_name, submitted_by = EXCLUDED.submitted_by, submitted_at = NOW()
                 """
             ),
-            {"g": guide_erp, "gn": guide_name, "actor": actor, "ts": now_str},
+            {
+                "guide_erp": str(guide_erp),
+                "guide_name": str(guide_name),
+                "submitted_by": str(submitted_by),
+            },
         )
 
 
 def unlock_guide(guide_erp: str):
     with get_engine().begin() as conn:
-        conn.execute(text("DELETE FROM submitted_guides WHERE guide_erp = :g"), {"g": guide_erp})
+        conn.execute(
+            text("DELETE FROM submitted_guides WHERE guide_erp = :guide_erp"),
+            {"guide_erp": str(guide_erp)},
+        )
 
 
-# --- Audit Log & Reset ---
-def append_audit(action: str, actor: str, panel: str = "", reg_no: str = "", details: str = ""):
+def append_audit(event_type: str, actor: str, panel_no: str, reg_no: str, details: str):
     with get_engine().begin() as conn:
         conn.execute(
             text(
                 """
-                INSERT INTO audit_log (timestamp, action, actor, panel_no, reg_no, details)
-                VALUES (:ts, :action, :actor, :panel, :reg, :details)
+                INSERT INTO audit_log (event_type, actor, panel_no, reg_no, details, created_at)
+                VALUES (:event_type, :actor, :panel_no, :reg_no, :details, NOW())
                 """
             ),
             {
-                "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "action": action,
-                "actor": actor,
-                "panel": panel,
-                "reg": reg_no,
-                "details": details,
+                "event_type": str(event_type),
+                "actor": str(actor),
+                "panel_no": str(panel_no),
+                "reg_no": str(reg_no),
+                "details": str(details),
             },
         )
 
 
-def read_audit_log() -> pd.DataFrame:
-    return _table_to_df(
-        'SELECT timestamp AS "Timestamp", action AS "Action", actor AS "Actor", '
-        'panel_no AS "Panel_No", reg_no AS "Reg_No", details AS "Details" '
-        'FROM audit_log ORDER BY id DESC LIMIT 200',
-        default_cols=["Timestamp", "Action", "Actor", "Panel_No", "Reg_No", "Details"],
-    )
+def replace_table_df(table_name: str, df: pd.DataFrame):
+    """Replace contents of a master configuration table (panels, students, panel_criteria, guide_criteria)."""
+    allowed_tables = {"panels", "students", "panel_criteria", "guide_criteria", "guides"}
+    if table_name not in allowed_tables:
+        raise ValueError(f"Table '{table_name}' is not allowed for replacement.")
+
+    clean_df = df.copy()
+    clean_df.columns = [c.strip().lower() for c in clean_df.columns]
+    with get_engine().begin() as conn:
+        conn.execute(text(f"TRUNCATE TABLE {table_name}"))
+        if not clean_df.empty:
+            clean_df.to_sql(table_name, conn, if_exists="append", index=False)
 
 
 def clear_all_marks_and_locks():
     with get_engine().begin() as conn:
-        conn.execute(
-            text("TRUNCATE TABLE panel_marks, guide_marks, submitted_panels, submitted_guides")
-        )
+        conn.execute(text("TRUNCATE TABLE panel_marks"))
+        conn.execute(text("TRUNCATE TABLE guide_marks"))
+        conn.execute(text("TRUNCATE TABLE submitted_panels"))
+        conn.execute(text("TRUNCATE TABLE submitted_guides"))
