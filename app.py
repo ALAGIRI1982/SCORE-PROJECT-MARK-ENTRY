@@ -2,6 +2,8 @@
 import json
 import pandas as pd
 import streamlit as st
+st.write("APP IS ALIVE")
+st.stop()
 from sqlalchemy import create_engine, text
 
 
