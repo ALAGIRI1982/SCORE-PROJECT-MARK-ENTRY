@@ -559,7 +559,7 @@ def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, 
     greeting_name = guide_name.strip() if guide_name and guide_name.strip() else f"Faculty (ERP: {guide_erp})"
     lines = [
         f"Dear {greeting_name},\n",
-        f"Please find below the **{review_name}** panel remarks for your guided student(s) (Guide ERP ID: {guide_erp}):\n",
+        f"Please find below the {review_name} panel remarks for your guided student(s) (Guide ERP ID: {guide_erp}):\n",
     ]
     for r in student_rows:
         remark_text = str(r.get("Remarks", "")).strip() or "No specific remarks entered."
@@ -583,26 +583,37 @@ def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, 
         server.send_message(msg)
 
 
+def _strip_tz(df: pd.DataFrame) -> pd.DataFrame:
+    """Remove timezone info from datetime columns so Excel (openpyxl) can export them."""
+    if df.empty:
+        return df
+    out = df.copy()
+    for col in out.columns:
+        if pd.api.types.is_datetime64tz_dtype(out[col]):
+            out[col] = out[col].dt.tz_convert(None)
+    return out
+
+
 def make_backup_workbook() -> bytes:
     """Create a complete Excel backup of all Supabase tables and the consolidated 4-mark view."""
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
-        db.read_panels().to_excel(writer, index=False, sheet_name="Panels")
-        db.read_students().to_excel(writer, index=False, sheet_name="Students")
-        db.read_guides().to_excel(writer, index=False, sheet_name="Guides")
+        _strip_tz(db.read_panels()).to_excel(writer, index=False, sheet_name="Panels")
+        _strip_tz(db.read_students()).to_excel(writer, index=False, sheet_name="Students")
+        _strip_tz(db.read_guides()).to_excel(writer, index=False, sheet_name="Guides")
         for rname in REVIEW_OPTIONS:
             slug = rname.replace(" ", "_")
-            db.read_criteria(is_guide=False, review_name=rname).to_excel(writer, index=False, sheet_name=f"Crit_{slug}"[:31])
-            db.read_marks(is_guide=False, review_name=rname).to_excel(writer, index=False, sheet_name=f"Marks_{slug}"[:31])
-            db.read_submitted_panels(review_name=rname).to_excel(writer, index=False, sheet_name=f"Lock_{slug}"[:31])
-        db.read_criteria(is_guide=True).to_excel(writer, index=False, sheet_name="Guide_Criteria")
-        db.read_marks(is_guide=True).to_excel(writer, index=False, sheet_name="Guide_Marks")
-        db.read_submitted_guides().to_excel(writer, index=False, sheet_name="Guide_Locks")
+            _strip_tz(db.read_criteria(is_guide=False, review_name=rname)).to_excel(writer, index=False, sheet_name=f"Crit_{slug}"[:31])
+            _strip_tz(db.read_marks(is_guide=False, review_name=rname)).to_excel(writer, index=False, sheet_name=f"Marks_{slug}"[:31])
+            _strip_tz(db.read_submitted_panels(review_name=rname)).to_excel(writer, index=False, sheet_name=f"Lock_{slug}"[:31])
+        _strip_tz(db.read_criteria(is_guide=True)).to_excel(writer, index=False, sheet_name="Guide_Criteria")
+        _strip_tz(db.read_marks(is_guide=True)).to_excel(writer, index=False, sheet_name="Guide_Marks")
+        _strip_tz(db.read_submitted_guides()).to_excel(writer, index=False, sheet_name="Guide_Locks")
         try:
-            db.read_consolidated_summary().to_excel(writer, index=False, sheet_name="All_4_Marks_Summary")
+            _strip_tz(db.read_consolidated_summary()).to_excel(writer, index=False, sheet_name="All_4_Marks_Summary")
         except Exception:
             pass
-        db.read_audit_log().to_excel(writer, index=False, sheet_name="Audit_Log")
+        _strip_tz(db.read_audit_log()).to_excel(writer, index=False, sheet_name="Audit_Log")
     out.seek(0)
     return out.getvalue()
 
@@ -1332,7 +1343,6 @@ with tab_panel:
                                         f"Review={active_review_global}; Type={stu_proj_type}; Status={record['Status']}; Total={computed_total}",
                                     )
                                     st.success(f"Saved {active_review_global} marks for {reg_no} ({stu_name}).")
-                                    time.sleep(0.3)
                                     st.rerun()
 
                     total_stu_count = len(panel_students)
@@ -1650,7 +1660,6 @@ with tab_guide:
                                         f"ERP={active_guide_erp}; Status={record['Status']}; Total={computed_total}",
                                     )
                                     st.success(f"Saved Guide marks for {reg_no} ({stu_name}).")
-                                    time.sleep(0.3)
                                     st.rerun()
 
                     g_total_count = len(guide_students)
