@@ -523,14 +523,39 @@ def clear_admin_failures(username: str):
         rt["admin_fails"].pop(key, None)
 
 
-def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
-    smtp_server = st.secrets.get("SMTP_SERVER", "smtp.gmail.com")
+def _send_smtp_message(msg: EmailMessage):
+    smtp_server = str(st.secrets.get("SMTP_SERVER", "smtp.gmail.com")).strip()
     smtp_port = int(st.secrets.get("SMTP_PORT", 587))
-    sender_email = st.secrets.get("SMTP_EMAIL", "")
-    sender_password = st.secrets.get("SMTP_PASSWORD", "")
+    sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
+    sender_password = str(st.secrets.get("SMTP_PASSWORD", "")).replace(" ", "").strip()
+
     if not sender_email or not sender_password:
         raise RuntimeError("SMTP email secrets (SMTP_EMAIL and SMTP_PASSWORD) are not configured.")
 
+    if smtp_port == 465:
+        with smtplib.SMTP_SSL(smtp_server, 465, timeout=20) as server:
+            server.ehlo()
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+        return
+
+    try:
+        with smtplib.SMTP(smtp_server, smtp_port, timeout=20) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+    except (smtplib.SMTPServerDisconnected, ConnectionResetError, TimeoutError):
+        # Fallback to SSL on port 465 if port 587 drops the connection
+        with smtplib.SMTP_SSL(smtp_server, 465, timeout=20) as server:
+            server.ehlo()
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+
+
+def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
+    sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
     msg = EmailMessage()
     msg["Subject"] = f"VIT SCORE OTP: {otp_code} ({context_label} Verification)"
     msg["From"] = f"VIT SCORE Portal <{sender_email}>"
@@ -542,20 +567,11 @@ def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
         f"This OTP is valid for 5 minutes and can only be used once. Do not share this code with anyone.\n\n"
         f"Regards,\nVIT SCORE Evaluation System"
     )
-    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(sender_email, sender_password)
-        server.send_message(msg)
+    _send_smtp_message(msg)
 
 
 def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, review_name: str, student_rows: list[dict]):
-    smtp_server = st.secrets.get("SMTP_SERVER", "smtp.gmail.com")
-    smtp_port = int(st.secrets.get("SMTP_PORT", 587))
-    sender_email = st.secrets.get("SMTP_EMAIL", "")
-    sender_password = st.secrets.get("SMTP_PASSWORD", "")
-    if not sender_email or not sender_password:
-        raise RuntimeError("SMTP email secrets (SMTP_EMAIL and SMTP_PASSWORD) are not configured.")
-
+    sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
     greeting_name = guide_name.strip() if guide_name and guide_name.strip() else f"Faculty (ERP: {guide_erp})"
     lines = [
         f"Dear {greeting_name},\n",
@@ -577,10 +593,7 @@ def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, 
     msg["To"] = guide_email
     msg.set_content("\n".join(lines))
 
-    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(sender_email, sender_password)
-        server.send_message(msg)
+    _send_smtp_message(msg)
 
 
 def _strip_tz(df: pd.DataFrame) -> pd.DataFrame:
