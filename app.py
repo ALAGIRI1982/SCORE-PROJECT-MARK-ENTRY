@@ -1307,11 +1307,17 @@ with tab_panel:
                                         if not is_absent:
                                             display_total += val
 
+                                prev_rem_val = str(prev_row.get("Remarks", "")).strip()
+                                default_rem = (
+                                    prev_rem_val if prev_rem_val else "Absent"
+                                ) if is_absent else (
+                                    "" if prev_rem_val.lower() == "absent" else prev_rem_val
+                                )
                                 remarks = st.text_input(
                                     "Panel Remarks (Mandatory *)",
-                                    value=str(prev_row.get("Remarks", "")),
+                                    value=default_rem,
                                     placeholder="Enter panel evaluation remarks (required)...",
-                                    key=f"rem_{active_review_global}_{reg_no}",
+                                    key=f"rem_{active_review_global}_{reg_no}_{'ab' if is_absent else 'pr'}",
                                     disabled=is_locked,
                                 )
 
@@ -1329,7 +1335,7 @@ with tab_panel:
                                 )
 
                             if save_clicked and not is_locked:
-                                clean_remarks = remarks.strip()
+                                clean_remarks = remarks.strip() or ("Absent" if is_absent else "")
                                 validated_scores, computed_total, val_errors = validate_and_compute_scores(
                                     crit_records, raw_entered_scores, is_absent
                                 )
@@ -1623,11 +1629,17 @@ with tab_guide:
                                         if not is_absent:
                                             display_total += val
 
+                                prev_g_rem_val = str(prev_row.get("Remarks", "")).strip()
+                                default_g_rem = (
+                                    prev_g_rem_val if prev_g_rem_val else "Absent"
+                                ) if is_absent else (
+                                    "" if prev_g_rem_val.lower() == "absent" else prev_g_rem_val
+                                )
                                 g_remarks = st.text_input(
                                     "Guide Remarks (Mandatory *)",
-                                    value=str(prev_row.get("Remarks", "")),
+                                    value=default_g_rem,
                                     placeholder="Enter guide evaluation remarks (required)...",
-                                    key=f"g_rem_{reg_no}",
+                                    key=f"g_rem_{reg_no}_{'ab' if is_absent else 'pr'}",
                                     disabled=is_guide_locked,
                                 )
 
@@ -1642,7 +1654,7 @@ with tab_guide:
                                 g_save_clicked = st.form_submit_button(f"💾 Save Guide Marks for {reg_no}", disabled=is_guide_locked)
 
                             if g_save_clicked and not is_guide_locked:
-                                clean_g_remarks = g_remarks.strip()
+                                clean_g_remarks = g_remarks.strip() or ("Absent" if is_absent else "")
                                 validated_scores, computed_total, val_errors = validate_and_compute_scores(
                                     crit_records, raw_entered_scores, is_absent
                                 )
