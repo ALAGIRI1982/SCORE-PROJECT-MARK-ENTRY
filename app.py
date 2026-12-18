@@ -1120,7 +1120,7 @@ with tab_panel:
         with col1:
             panel_input = st.text_input("Panel Number (e.g., P1 or 1)", key="panel_no_input").strip().upper()
         with col2:
-            user_input = st.text_input("Registered VIT Email or Username", key="faculty_user_input").strip().lower()
+            user_input = st.text_input("Registered Full VIT Email (with @domain)", key="faculty_user_input").strip().lower()
         with col3:
             st.write("")
             st.write("")
@@ -1128,7 +1128,9 @@ with tab_panel:
 
         if send_otp_btn:
             if not panel_input or not user_input:
-                st.error("Enter both Panel Number and Email/Username.")
+                st.error("Enter both Panel Number and full Email Address.")
+            elif "@" not in user_input or "." not in user_input.split("@", 1)[-1]:
+                st.error("Please enter your full email address including the domain (e.g., name@vit.ac.in).")
             else:
                 try:
                     panels_df = db.read_panels()
@@ -1358,7 +1360,10 @@ with tab_panel:
                                     "" if prev_rem_val.lower() == "absent" else prev_rem_val
                                 )
                                 p_rem_key = f"rem_{active_review_global}_{reg_no}_{'ab' if is_absent else 'pr'}"
-                                if p_rem_key not in st.session_state:
+                                p_pending_key = f"pending_{p_rem_key}"
+                                if p_pending_key in st.session_state:
+                                    st.session_state[p_rem_key] = st.session_state.pop(p_pending_key)
+                                elif p_rem_key not in st.session_state:
                                     st.session_state[p_rem_key] = default_rem
                                 pr_c1, pr_c2 = st.columns([4, 1])
                                 with pr_c1:
@@ -1400,7 +1405,7 @@ with tab_panel:
                                     if ai_err_p:
                                         st.warning(ai_err_p)
                                     else:
-                                        st.session_state[p_rem_key] = polished_p
+                                        st.session_state[p_pending_key] = polished_p
                                         st.success("✨ Remark polished! Review it and click Save.")
                                         st.rerun()
 
@@ -1489,7 +1494,7 @@ with tab_guide:
             st.markdown('<div class="section-card"><h3>🔑 Project Guide Email OTP Authentication</h3></div>', unsafe_allow_html=True)
             g_col1, g_col2, g_col3 = st.columns([2, 2, 1])
             with g_col1:
-                guide_email_input = st.text_input("Registered VIT Email", key="guide_email_login_input").strip().lower()
+                guide_email_input = st.text_input("Registered Full VIT Email (with @domain)", key="guide_email_login_input").strip().lower()
             with g_col2:
                 guide_erp_input = st.text_input("Guide ERP ID", key="guide_erp_login_input").strip()
             with g_col3:
@@ -1499,7 +1504,9 @@ with tab_guide:
 
             if guide_send_otp_btn:
                 if not guide_email_input and not guide_erp_input:
-                    st.error("Enter your registered VIT Email and/or Guide ERP ID.")
+                    st.error("Enter your registered full VIT Email and/or Guide ERP ID.")
+                elif guide_email_input and ("@" not in guide_email_input or "." not in guide_email_input.split("@", 1)[-1]):
+                    st.error("Please enter your full email address including the domain (e.g., name@vit.ac.in).")
                 else:
                     try:
                         guides_df = db.read_guides()
@@ -1709,7 +1716,10 @@ with tab_guide:
                                     "" if prev_g_rem_val.lower() == "absent" else prev_g_rem_val
                                 )
                                 g_rem_key = f"g_rem_{reg_no}_{'ab' if is_absent else 'pr'}"
-                                if g_rem_key not in st.session_state:
+                                g_pending_key = f"pending_{g_rem_key}"
+                                if g_pending_key in st.session_state:
+                                    st.session_state[g_rem_key] = st.session_state.pop(g_pending_key)
+                                elif g_rem_key not in st.session_state:
                                     st.session_state[g_rem_key] = default_g_rem
                                 gr_c1, gr_c2 = st.columns([4, 1])
                                 with gr_c1:
@@ -1748,7 +1758,7 @@ with tab_guide:
                                     if ai_err_g:
                                         st.warning(ai_err_g)
                                     else:
-                                        st.session_state[g_rem_key] = polished_g
+                                        st.session_state[g_pending_key] = polished_g
                                         st.success("✨ Remark polished! Review it and click Save.")
                                         st.rerun()
 
