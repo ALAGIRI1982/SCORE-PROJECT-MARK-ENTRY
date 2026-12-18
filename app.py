@@ -1307,8 +1307,7 @@ with tab_panel:
                                         "Status": "AB" if is_absent else "PRESENT",
                                         "Total_Marks": computed_total,
                                         "Remarks": clean_remarks,
-                                        "Updated_By": active_user,
-                                        "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                                                              
                                     }
                                     db.upsert_panel_mark(new_record, validated_scores)
                                     db.append_audit(
