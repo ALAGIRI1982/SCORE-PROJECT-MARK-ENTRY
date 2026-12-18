@@ -11,7 +11,7 @@ ADMIN_PASS = "use-a-long-unique-password"
 
 # SMTP Settings for Faculty/Guide Email OTP & Admin Guide Remarks Dispatch
 SMTP_SERVER = "smtp.gmail.com"
-SMTP_PORT = 587
+SMTP_PORT = 465
 SMTP_EMAIL = "your-sender-email@gmail.com"
 SMTP_PASSWORD = "your-16-char-app-password"
 """
@@ -538,10 +538,17 @@ def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
         f"    {otp_code}\n\n"
         f"Valid for 5 minutes and single-use only.\n\nRegards,\nVIT SCORE Evaluation System"
     )
-    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(sender_email, sender_password)
-        server.send_message(msg)
+    if smtp_port == 465:
+        with smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=15) as server:
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
 
 
 def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, student_rows: list[dict]):
@@ -574,10 +581,17 @@ def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, 
     msg["To"] = guide_email
     msg.set_content("\n".join(lines))
 
-    with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
-        server.starttls()
-        server.login(sender_email, sender_password)
-        server.send_message(msg)
+    if smtp_port == 465:
+        with smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=15) as server:
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(sender_email, sender_password)
+            server.send_message(msg)
 
 
 def make_backup_workbook() -> bytes:
