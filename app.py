@@ -34,6 +34,43 @@ import streamlit as st
 
 import db
 
+try:
+    from google import genai
+except Exception:
+    genai = None
+
+
+def polish_remarks_with_ai(raw_text: str) -> tuple[str, str | None]:
+    """Polish short faculty remarks into a clean academic sentence using Gemini API.
+
+    Returns (polished_text, warning_or_error_message_if_any).
+    """
+    text = str(raw_text or "").strip()
+    if not text or text.lower() in {"absent", "ab", "na", "n/a"}:
+        return text, None
+    api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+    if not api_key:
+        return text, "GEMINI_API_KEY is not configured in Streamlit secrets."
+    if genai is None:
+        return text, "The 'google-genai' package is not installed. Add it to requirements.txt."
+
+    try:
+        client = genai.Client(api_key=api_key)
+        prompt = (
+            "Rewrite the following short faculty evaluation remark into one concise, "
+            "grammatically correct, professional academic sentence. "
+            "Preserve all meaning, do not add extra facts, and return ONLY the rewritten sentence.\n\n"
+            f"Remark: {text}"
+        )
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+        )
+        polished = (response.text or "").strip()
+        return (polished if polished else text), None
+    except Exception as exc:
+        return text, f"AI polish failed: {exc}"
+
 # ---------------------------------------------------------
 # 1. PAGE CONFIG & VIBRANT COLORFUL HIGH-CONTRAST CSS
 # ---------------------------------------------------------
@@ -1320,13 +1357,25 @@ with tab_panel:
                                 ) if is_absent else (
                                     "" if prev_rem_val.lower() == "absent" else prev_rem_val
                                 )
-                                remarks = st.text_input(
-                                    "Panel Remarks (Mandatory *)",
-                                    value=default_rem,
-                                    placeholder="Enter panel evaluation remarks (required)...",
-                                    key=f"rem_{active_review_global}_{reg_no}_{'ab' if is_absent else 'pr'}",
-                                    disabled=is_locked,
-                                )
+                                p_rem_key = f"rem_{active_review_global}_{reg_no}_{'ab' if is_absent else 'pr'}"
+                                if p_rem_key not in st.session_state:
+                                    st.session_state[p_rem_key] = default_rem
+                                pr_c1, pr_c2 = st.columns([4, 1])
+                                with pr_c1:
+                                    remarks = st.text_input(
+                                        "Panel Remarks (Mandatory *)",
+                                        placeholder="Enter panel evaluation remarks (required)...",
+                                        key=p_rem_key,
+                                        disabled=is_locked,
+                                    )
+                                with pr_c2:
+                                    st.write("")
+                                    st.write("")
+                                    polish_p_clicked = st.form_submit_button(
+                                        "✨ Polish with AI",
+                                        disabled=is_locked or is_absent,
+                                        use_container_width=True,
+                                    )
 
                                 if is_absent:
                                     st.markdown('<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>', unsafe_allow_html=True)
@@ -1340,6 +1389,20 @@ with tab_panel:
                                     f"💾 Save {active_review_global} Marks for {reg_no}",
                                     disabled=is_locked,
                                 )
+
+                            if polish_p_clicked and not is_locked and not is_absent:
+                                raw_p_rem = str(st.session_state.get(p_rem_key, "")).strip()
+                                if not raw_p_rem:
+                                    st.warning("Type a rough remark first, then click Polish with AI.")
+                                else:
+                                    with st.spinner("Polishing remark with AI..."):
+                                        polished_p, ai_err_p = polish_remarks_with_ai(raw_p_rem)
+                                    if ai_err_p:
+                                        st.warning(ai_err_p)
+                                    else:
+                                        st.session_state[p_rem_key] = polished_p
+                                        st.success("✨ Remark polished! Review it and click Save.")
+                                        st.rerun()
 
                             if save_clicked and not is_locked:
                                 clean_remarks = remarks.strip() or ("Absent" if is_absent else "")
@@ -1645,13 +1708,25 @@ with tab_guide:
                                 ) if is_absent else (
                                     "" if prev_g_rem_val.lower() == "absent" else prev_g_rem_val
                                 )
-                                g_remarks = st.text_input(
-                                    "Guide Remarks (Mandatory *)",
-                                    value=default_g_rem,
-                                    placeholder="Enter guide evaluation remarks (required)...",
-                                    key=f"g_rem_{reg_no}_{'ab' if is_absent else 'pr'}",
-                                    disabled=is_guide_locked,
-                                )
+                                g_rem_key = f"g_rem_{reg_no}_{'ab' if is_absent else 'pr'}"
+                                if g_rem_key not in st.session_state:
+                                    st.session_state[g_rem_key] = default_g_rem
+                                gr_c1, gr_c2 = st.columns([4, 1])
+                                with gr_c1:
+                                    g_remarks = st.text_input(
+                                        "Guide Remarks (Mandatory *)",
+                                        placeholder="Enter guide evaluation remarks (required)...",
+                                        key=g_rem_key,
+                                        disabled=is_guide_locked,
+                                    )
+                                with gr_c2:
+                                    st.write("")
+                                    st.write("")
+                                    polish_g_clicked = st.form_submit_button(
+                                        "✨ Polish with AI",
+                                        disabled=is_guide_locked or is_absent,
+                                        use_container_width=True,
+                                    )
 
                                 if is_absent:
                                     st.markdown('<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>', unsafe_allow_html=True)
@@ -1662,6 +1737,20 @@ with tab_guide:
                                     )
 
                                 g_save_clicked = st.form_submit_button(f"💾 Save Guide Marks for {reg_no}", disabled=is_guide_locked)
+
+                            if polish_g_clicked and not is_guide_locked and not is_absent:
+                                raw_g_rem = str(st.session_state.get(g_rem_key, "")).strip()
+                                if not raw_g_rem:
+                                    st.warning("Type a rough remark first, then click Polish with AI.")
+                                else:
+                                    with st.spinner("Polishing remark with AI..."):
+                                        polished_g, ai_err_g = polish_remarks_with_ai(raw_g_rem)
+                                    if ai_err_g:
+                                        st.warning(ai_err_g)
+                                    else:
+                                        st.session_state[g_rem_key] = polished_g
+                                        st.success("✨ Remark polished! Review it and click Save.")
+                                        st.rerun()
 
                             if g_save_clicked and not is_guide_locked:
                                 clean_g_remarks = g_remarks.strip() or ("Absent" if is_absent else "")
