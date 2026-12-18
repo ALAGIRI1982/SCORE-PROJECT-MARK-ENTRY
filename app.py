@@ -1296,7 +1296,8 @@ with tab_panel:
                                         c_idx = row_start + col_idx
                                         cname = clean_header_text(crow["Criterion_Name"])
                                         max_m = float(crow["Max_Marks"])
-                                        default_m = min(max(get_prev_score(prev_row, cname), 0.0), max_m)
+                                        prev_val = get_prev_score(prev_row, cname) if prev_row else None
+                                        default_m = min(max(prev_val, 0.0), max_m) if prev_val is not None else None
                                         with cols[col_idx]:
                                             val = st.number_input(
                                                 f"{cname} (Max {max_m})",
@@ -1304,11 +1305,13 @@ with tab_panel:
                                                 max_value=max_m,
                                                 value=default_m,
                                                 step=0.5,
+                                                placeholder=f"0 – {max_m}",
+                                                format="%.1f",
                                                 key=f"m_{active_review_global}_{reg_no}_{c_idx}",
                                                 disabled=is_locked or is_absent,
                                             )
                                         raw_entered_scores[cname] = val
-                                        if not is_absent:
+                                        if not is_absent and val is not None:
                                             display_total += val
 
                                 prev_rem_val = str(prev_row.get("Remarks", "")).strip()
@@ -1618,7 +1621,8 @@ with tab_guide:
                                         c_idx = row_start + col_idx
                                         cname = clean_header_text(crow["Criterion_Name"])
                                         max_m = float(crow["Max_Marks"])
-                                        default_m = min(max(get_prev_score(prev_row, cname), 0.0), max_m)
+                                        prev_val = get_prev_score(prev_row, cname) if prev_row else None
+                                        default_m = min(max(prev_val, 0.0), max_m) if prev_val is not None else None
                                         with cols[col_idx]:
                                             val = st.number_input(
                                                 f"{cname} (Max {max_m})",
@@ -1626,11 +1630,13 @@ with tab_guide:
                                                 max_value=max_m,
                                                 value=default_m,
                                                 step=0.5,
+                                                placeholder=f"0 – {max_m}",
+                                                format="%.1f",
                                                 key=f"gm_{reg_no}_{c_idx}",
                                                 disabled=is_guide_locked or is_absent,
                                             )
                                         raw_entered_scores[cname] = val
-                                        if not is_absent:
+                                        if not is_absent and val is not None:
                                             display_total += val
 
                                 prev_g_rem_val = str(prev_row.get("Remarks", "")).strip()
