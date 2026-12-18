@@ -923,7 +923,7 @@ def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def build_criterion_col_label(row) -> str:
-    return f"{clean_header_text(row['Criterion_Name'])} (Max {float(row['Max_Marks'])})"
+    return clean_header_text(row['Criterion_Name'])
 
 
 def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.DataFrame:
