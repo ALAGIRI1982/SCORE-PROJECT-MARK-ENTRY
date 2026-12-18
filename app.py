@@ -373,6 +373,10 @@ st.markdown(
     div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
         min-height: 44px;
     }
+    /* Hide the overlapping 'Press Enter to submit form' hint inside number inputs */
+    [data-testid="InputInstructions"] {
+        display: none !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
