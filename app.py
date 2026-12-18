@@ -63,7 +63,7 @@ def polish_remarks_with_ai(raw_text: str) -> tuple[str, str | None]:
             f"Remark: {text}"
         )
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=prompt,
         )
         polished = (response.text or "").strip()
