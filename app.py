@@ -136,8 +136,9 @@ def _render_review_scheduler():
         return
     st.markdown('#### Review 1 & Review 2 Panel Scheduler')
     stage = st.radio('Review stage', ['Review-1 — create new panels', 'Review-2 — reuse Review-1 panels'], horizontal=True, key='adm_review_stage')
-    # Give each stage its own widget keys. Streamlit otherwise retains the same
-    # uploader value when the user switches between Review-1 and Review-2.
+    # Stage-specific keys keep the Review-1 and Review-2 workbooks independent.
+    # The institution logo is common to both stages, so it deliberately uses
+    # one stable widget key and remains selected when the stage is switched.
     mode = 'Review-1' if stage.startswith('Review-1') else 'Review-2'
     stage_key = mode.lower().replace('-', '_')
     semester = st.text_input('Semester', key='adm_review_semester', placeholder='e.g. III Semester')
@@ -146,7 +147,7 @@ def _render_review_scheduler():
     with c1:
         sub = st.file_uploader('Student submission Excel/CSV' if mode == 'Review-1' else 'Review-1 Allocation Workbook (.xlsx)', type=['xlsx','xls','csv'], key=f'adm_review_sub_{stage_key}')
         fac = st.file_uploader('Faculty Excel/CSV', type=['xlsx','xls','csv'], key=f'adm_review_fac_{stage_key}') if mode == 'Review-1' else None
-        logo = st.file_uploader('Institution logo (PNG/JPG)', type=['png','jpg','jpeg'], key=f'adm_review_logo_{stage_key}')
+        logo = st.file_uploader('Institution logo (PNG/JPG) — shared by Review 1 & Review 2', type=['png','jpg','jpeg'], key='adm_review_logo_shared')
     with c2:
         rooms = st.file_uploader('Room list (Excel/CSV/TXT)', type=['xlsx','xls','csv','txt'], key=f'adm_review_rooms_{stage_key}')
         schedule = st.file_uploader('Programme review schedule (Excel/CSV)', type=['xlsx','xls','csv'], key=f'adm_review_schedule_{stage_key}')
