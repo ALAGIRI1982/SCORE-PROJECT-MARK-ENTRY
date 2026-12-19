@@ -91,7 +91,7 @@ st.markdown(
     }
 
     .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stToolbar"] {
-        background: linear-gradient(135deg, #fdf2f8 0%, #ede9fe 32%, #e0f2fe 68%, #ecfdf5 100%) !important;
+        background: linear-gradient(180deg, #e8f1fd 0%, #f1f6ff 55%, #dce9fa 100%) !important;
         color: #0f172a !important;
     }
 
@@ -102,87 +102,136 @@ st.markdown(
     }
 
     .vit-topbar {
-        background: linear-gradient(90deg, #0b2255 0%, #163a8c 60%, #1e3a8a 100%);
-        padding: 14px 28px;
-        border-radius: 14px;
-        margin-bottom: 14px;
+        background: linear-gradient(180deg, #ffffff 0%, #edf4ff 100%);
+        padding: 16px 28px 18px 28px;
+        border-radius: 18px;
+        margin-bottom: 16px;
         display: flex;
         justify-content: space-between;
         align-items: center;
         flex-wrap: wrap;
-        gap: 12px;
-        box-shadow: 0 8px 20px rgba(11, 34, 85, 0.25);
-        border: 1px solid rgba(255, 255, 255, 0.18);
+        gap: 16px;
+        box-shadow: 0 8px 24px rgba(15, 42, 96, 0.10);
+        border: 1px solid #d4e3f8;
+        border-bottom: 6px solid #1d4ed8;
+        position: relative;
+        overflow: hidden;
     }
     .vit-brand {
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: 18px;
+    }
+    .vit-seal {
+        width: 68px;
+        height: 68px;
+        border-radius: 999px;
+        border: 3px solid #0b2255;
+        background: radial-gradient(circle at 35% 30%, #ffffff 0%, #e0ecff 100%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 4px 12px rgba(11, 34, 85, 0.16);
+        flex-shrink: 0;
+    }
+    .vit-seal-top {
+        font-size: 0.50rem;
+        font-weight: 800;
+        color: #0b2255 !important;
+        letter-spacing: 0.5px;
+    }
+    .vit-seal-mid {
+        font-size: 1.05rem;
+        font-weight: 800;
+        color: #0b2255 !important;
+        line-height: 1.0;
+    }
+    .vit-brand-divider {
+        width: 2px;
+        height: 54px;
+        background: #94a3b8;
+        opacity: 0.5;
     }
     .vit-brand-logo {
-        font-size: 1.7rem;
+        font-family: Georgia, 'Times New Roman', serif !important;
+        font-size: 2.35rem;
         font-weight: 800;
-        color: #ffffff !important;
-        letter-spacing: 1px;
-        line-height: 1;
+        color: #0b2255 !important;
+        letter-spacing: 2px;
+        line-height: 1.0;
+    }
+    .vit-brand-logo sup {
+        font-size: 0.85rem;
+        color: #0b2255 !important;
     }
     .vit-brand-sub {
-        font-size: 0.72rem;
+        font-family: Georgia, 'Times New Roman', serif !important;
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: #0b2255 !important;
+        line-height: 1.25;
+        margin-top: 2px;
+    }
+    .vit-brand-ugc {
+        font-family: Georgia, 'Times New Roman', serif !important;
+        font-size: 0.68rem;
+        font-style: italic;
         font-weight: 600;
-        color: #e2e8f0 !important;
-        line-height: 1.15;
+        color: #334155 !important;
     }
     .vit-topbar-pill {
-        background: rgba(255, 255, 255, 0.14);
-        border: 1px solid rgba(255, 255, 255, 0.35);
+        background: linear-gradient(90deg, #0b2255 0%, #163a8c 100%);
+        border: 1.5px solid #93c5fd;
         color: #ffffff !important;
-        padding: 6px 16px;
+        padding: 9px 20px;
         border-radius: 999px;
-        font-size: 0.80rem;
+        font-size: 0.85rem;
         font-weight: 700;
-        letter-spacing: 0.3px;
+        letter-spacing: 0.2px;
+        box-shadow: 0 4px 14px rgba(11, 34, 85, 0.22);
     }
     .vit-topbar-pill span {
         color: #fde047 !important;
     }
     .auth-card-head-blue {
-        background: linear-gradient(90deg, #1d4ed8 0%, #3b82f6 100%);
+        background: linear-gradient(90deg, #1d4ed8 0%, #2563eb 65%, #3b82f6 100%);
         color: #ffffff !important;
-        padding: 10px 16px;
-        border-radius: 12px 12px 0 0;
+        padding: 12px 18px;
+        border-radius: 14px 14px 0 0;
         font-weight: 700;
-        font-size: 0.92rem;
+        font-size: 0.96rem;
         margin-bottom: -8px;
-        box-shadow: 0 4px 10px rgba(29, 78, 216, 0.18);
+        box-shadow: 0 4px 12px rgba(29, 78, 216, 0.18);
     }
     .auth-card-head-green {
-        background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+        background: linear-gradient(90deg, #15803d 0%, #16a34a 55%, #22c55e 100%);
         color: #ffffff !important;
-        padding: 10px 16px;
-        border-radius: 12px 12px 0 0;
+        padding: 12px 18px;
+        border-radius: 14px 14px 0 0;
         font-weight: 700;
-        font-size: 0.92rem;
+        font-size: 0.96rem;
         margin-bottom: -8px;
-        box-shadow: 0 4px 10px rgba(5, 150, 105, 0.18);
+        box-shadow: 0 4px 12px rgba(22, 163, 74, 0.18);
     }
     .banner-box {
-        background: linear-gradient(120deg, #1d4ed8 0%, #4f46e5 45%, #7e22ce 100%);
-        padding: 22px 30px;
+        background: linear-gradient(90deg, #0b3c9d 0%, #1d4ed8 35%, #4f46e5 68%, #9333ea 100%);
+        padding: 20px 30px;
         border-radius: 18px;
         margin-bottom: 18px;
-        border: 2px solid rgba(255, 255, 255, 0.28);
-        box-shadow: 0 12px 28px rgba(67, 56, 202, 0.28);
+        border: 1.5px solid rgba(255, 255, 255, 0.30);
+        box-shadow: 0 12px 28px rgba(29, 78, 216, 0.28);
         position: relative;
         overflow: hidden;
         display: flex;
         align-items: center;
-        gap: 20px;
+        gap: 22px;
     }
     .banner-icon {
         font-size: 3.1rem;
         line-height: 1;
-        padding-right: 18px;
-        border-right: 2px solid rgba(255, 255, 255, 0.35);
+        padding-right: 20px;
+        border-right: 2px solid rgba(255, 255, 255, 0.45);
     }
     .banner-box h2 span.gold-title {
         color: #facc15 !important;
@@ -555,12 +604,13 @@ st.markdown(
     }
 
     button[kind="primary"] {
-        background: linear-gradient(120deg, #e11d48 0%, #db2777 50%, #9333ea 100%) !important;
+        background: linear-gradient(90deg, #7c3aed 0%, #a855f7 45%, #db2777 100%) !important;
         color: #ffffff !important;
         border: none !important;
-        border-radius: 10px !important;
+        border-radius: 999px !important;
         font-weight: 800 !important;
-        box-shadow: 0 6px 16px rgba(219, 39, 119, 0.32) !important;
+        font-size: 0.96rem !important;
+        box-shadow: 0 6px 18px rgba(147, 51, 234, 0.32) !important;
     }
     button[kind="primary"] p, button[kind="primary"] span, button[kind="primary"] div {
         color: #ffffff !important;
@@ -1377,9 +1427,15 @@ st.markdown(
     f"""
     <div class="vit-topbar">
         <div class="vit-brand">
+            <div class="vit-seal">
+                <div class="vit-seal-top">ESTD 1984</div>
+                <div class="vit-seal-mid">VIT</div>
+            </div>
+            <div class="vit-brand-divider"></div>
             <div>
-                <div class="vit-brand-logo">VIT</div>
-                <div class="vit-brand-sub">Vellore Institute<br>of Technology</div>
+                <div class="vit-brand-logo">VIT<sup>&reg;</sup></div>
+                <div class="vit-brand-sub">Vellore Institute of Technology</div>
+                <div class="vit-brand-ugc">(Deemed to be University under section 3 of UGC Act, 1956)</div>
             </div>
         </div>
         <div class="vit-topbar-pill">
@@ -1418,12 +1474,12 @@ with tab_panel:
 
     if not (active_panel and active_user):
         st.markdown(
-            f'<div class="section-card"><h3>🔑 Panel In-charge OTP Authentication — {esc(active_review_global)}</h3></div>',
+            f'<div class="section-card"><h3>🔑 &nbsp; Panel In-charge OTP Authentication – {esc(active_review_global)}</h3></div>',
             unsafe_allow_html=True,
         )
         col1, col2 = st.columns(2, gap="large")
         with col1:
-            st.markdown('<div class="auth-card-head-blue">🔢 Panel Number (e.g., P1 or 1)</div>', unsafe_allow_html=True)
+            st.markdown('<div class="auth-card-head-blue">⊞ &nbsp; Panel Number (e.g., P1 or 1)</div>', unsafe_allow_html=True)
             panel_input = st.text_input(
                 "Panel Number (e.g., P1 or 1)",
                 placeholder="Enter Panel Number",
@@ -1431,7 +1487,7 @@ with tab_panel:
                 key="panel_no_input",
             ).strip().upper()
         with col2:
-            st.markdown('<div class="auth-card-head-green">✅ Registered Full VIT Email (with @domain)</div>', unsafe_allow_html=True)
+            st.markdown('<div class="auth-card-head-green">☑️ &nbsp; Registered Full VIT Email (with @domain)</div>', unsafe_allow_html=True)
             user_input = st.text_input(
                 "Registered Full VIT Email (with @domain)",
                 placeholder="Enter your VIT Email ID",
