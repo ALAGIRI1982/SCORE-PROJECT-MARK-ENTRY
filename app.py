@@ -136,16 +136,20 @@ def _render_review_scheduler():
         return
     st.markdown('#### Review 1 & Review 2 Panel Scheduler')
     stage = st.radio('Review stage', ['Review-1 — create new panels', 'Review-2 — reuse Review-1 panels'], horizontal=True, key='adm_review_stage')
+    # Give each stage its own widget keys. Streamlit otherwise retains the same
+    # uploader value when the user switches between Review-1 and Review-2.
+    mode = 'Review-1' if stage.startswith('Review-1') else 'Review-2'
+    stage_key = mode.lower().replace('-', '_')
     semester = st.text_input('Semester', key='adm_review_semester', placeholder='e.g. III Semester')
-    exam_title = st.text_input('Exam title', value='Review-1' if stage.startswith('Review-1') else 'Review-2', key='adm_review_title')
+    exam_title = st.text_input('Exam title', value=mode, key=f'adm_review_title_{stage_key}')
     c1, c2 = st.columns(2)
     with c1:
-        sub = st.file_uploader('Student submission Excel/CSV' if stage.startswith('Review-1') else 'Review-1 Allocation Workbook (.xlsx)', type=['xlsx','xls','csv'], key='adm_review_sub')
-        fac = st.file_uploader('Faculty Excel/CSV', type=['xlsx','xls','csv'], key='adm_review_fac') if stage.startswith('Review-1') else None
-        logo = st.file_uploader('Institution logo (PNG/JPG)', type=['png','jpg','jpeg'], key='adm_review_logo')
+        sub = st.file_uploader('Student submission Excel/CSV' if mode == 'Review-1' else 'Review-1 Allocation Workbook (.xlsx)', type=['xlsx','xls','csv'], key=f'adm_review_sub_{stage_key}')
+        fac = st.file_uploader('Faculty Excel/CSV', type=['xlsx','xls','csv'], key=f'adm_review_fac_{stage_key}') if mode == 'Review-1' else None
+        logo = st.file_uploader('Institution logo (PNG/JPG)', type=['png','jpg','jpeg'], key=f'adm_review_logo_{stage_key}')
     with c2:
-        rooms = st.file_uploader('Room list (Excel/CSV/TXT)', type=['xlsx','xls','csv','txt'], key='adm_review_rooms')
-        schedule = st.file_uploader('Programme review schedule (Excel/CSV)', type=['xlsx','xls','csv'], key='adm_review_schedule')
+        rooms = st.file_uploader('Room list (Excel/CSV/TXT)', type=['xlsx','xls','csv','txt'], key=f'adm_review_rooms_{stage_key}')
+        schedule = st.file_uploader('Programme review schedule (Excel/CSV)', type=['xlsx','xls','csv'], key=f'adm_review_schedule_{stage_key}')
     st.caption('Review-1 requires Student, Faculty, Logo, Room List and Programme Schedule. Review-2 requires the Review-1 Allocation Workbook, Logo, Room List and updated Programme Schedule.')
     if st.button('⚙️ Generate Review Schedule', type='primary', use_container_width=True, key='adm_generate_review'):
         required = [sub, logo, rooms, schedule] + ([fac] if stage.startswith('Review-1') else [])
@@ -167,13 +171,13 @@ def _render_review_scheduler():
             adapter.logo_file_path = paths['logo']
             adapter.room_file_path = paths['rooms']
             adapter.prog_sched_file_path = paths['schedule']
-            mode = 'Review-1' if stage.startswith('Review-1') else 'Review-2'
             with st.spinner('Generating panel allocation and reports...'):
                 review_sched.run_pipeline(adapter, semester.strip(), exam_title.strip(), mode)
-            st.session_state['_review_scheduler_result'] = (adapter, output_dir)
-    if st.session_state.get('_review_scheduler_result'):
-        adapter, output_dir = st.session_state['_review_scheduler_result']
-        _show_scheduler_result(adapter, output_dir, 'Review', 'adm_review_result')
+            st.session_state[f'_review_scheduler_result_{stage_key}'] = (adapter, output_dir)
+    result_key = f'_review_scheduler_result_{stage_key}'
+    if st.session_state.get(result_key):
+        adapter, output_dir = st.session_state[result_key]
+        _show_scheduler_result(adapter, output_dir, mode, f'adm_review_result_{stage_key}')
 
 
 def _render_fat_scheduler():
