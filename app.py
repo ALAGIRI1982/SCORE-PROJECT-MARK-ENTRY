@@ -1421,7 +1421,7 @@ with tab_panel:
                         st.error(err_msg)
 
     if active_panel and active_user:
-        hdr_c1, hdr_c2, hdr_c3 = st.columns([4.6, 3.0, 1.3], vertical_alignment="center")
+        hdr_c1, hdr_c2, hdr_c_lock, hdr_c3 = st.columns([3.8, 3.0, 1.6, 1.3], vertical_alignment="center")
         with hdr_c1:
             st.markdown(
                 f'<div class="section-card-teal" style="margin:0;"><h3>📝 Panel Student Evaluation Entry — {esc(active_review_global)}</h3></div>',
@@ -1525,6 +1525,9 @@ with tab_panel:
                         }
 
                     total_stu_count = len(panel_students)
+                    present_saved_cnt = sum(1 for r in roster_rows if "🟢 SAVED" in r["Status"])
+                    absent_saved_cnt = sum(1 for r in roster_rows if "🟠 ABSENT" in r["Status"])
+                    pending_cnt_hdr = sum(1 for r in roster_rows if "PENDING" in r["Status"])
                     pct = int((saved_count / total_stu_count) * 100) if total_stu_count > 0 else 0
                     with hdr_c2:
                         st.markdown(
@@ -1535,15 +1538,41 @@ with tab_panel:
                                     <span style="background:#10b981; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.75rem; font-weight:800;">{pct}%</span>
                                 </div>
                                 <div class="progress-track"><div class="progress-fill" style="width: {pct}%;"></div></div>
+                                <div style="font-size:0.72rem; font-weight:700; color:#334155; margin-top:4px;">
+                                    <span style="color:#059669;">● Saved ({present_saved_cnt})</span> &bull;
+                                    <span style="color:#d97706;">● Absent ({absent_saved_cnt})</span> &bull;
+                                    <span style="color:#7c3aed;">● Pending ({pending_cnt_hdr})</span>
+                                </div>
                             </div>
                             """,
                             unsafe_allow_html=True,
                         )
+                    with hdr_c_lock:
+                        if not is_locked:
+                            if st.button(
+                                "🔒 Lock & Final Submit",
+                                type="primary",
+                                disabled=(saved_count < total_stu_count),
+                                key="panel_final_submit",
+                                use_container_width=True,
+                            ):
+                                db.submit_panel(official_panel_no, active_user, review_name=active_review_global)
+                                db.append_audit(
+                                    "PANEL_SUBMITTED",
+                                    active_user,
+                                    official_panel_no,
+                                    "",
+                                    f"Review={active_review_global}; Students={total_stu_count}",
+                                )
+                                st.success(f"Panel {official_panel_no} locked for {active_review_global}!")
+                                st.rerun()
+                        else:
+                            st.button("🔒 Panel Locked", disabled=True, key="panel_locked_badge", use_container_width=True)
 
                     # Quick filter & searchable single-student selector (for random arrival order)
                     all_count = len(roster_rows)
                     pending_count = sum(1 for r in roster_rows if "PENDING" in r["Status"])
-                    sel_c1, sel_c2 = st.columns([3, 1])
+                    sel_c1, sel_prev, sel_next, sel_c2 = st.columns([2.6, 0.55, 0.55, 1.3], vertical_alignment="bottom")
                     with sel_c2:
                         status_filter = st.radio(
                             "Filter List",
@@ -1575,6 +1604,15 @@ with tab_panel:
                                 format_func=lambda r: option_labels[r],
                                 key=sel_key,
                             )
+                        cur_idx = filtered_regs.index(selected_reg)
+                        with sel_prev:
+                            if st.button("← Prev", disabled=(cur_idx <= 0), key=f"prev_{sel_key}", use_container_width=True):
+                                st.session_state[sel_key] = filtered_regs[cur_idx - 1]
+                                st.rerun()
+                        with sel_next:
+                            if st.button("Next →", disabled=(cur_idx >= len(filtered_regs) - 1), key=f"next_{sel_key}", use_container_width=True):
+                                st.session_state[sel_key] = filtered_regs[cur_idx + 1]
+                                st.rerun()
 
                         info = student_lookup[selected_reg]
                         reg_no = info["reg_no"]
@@ -1669,12 +1707,40 @@ with tab_panel:
                                     st.session_state[p_rem_key] = st.session_state.pop(p_pending_key)
                                 elif p_rem_key not in st.session_state:
                                     st.session_state[p_rem_key] = default_rem
+                                rem_lbl_c1, rem_lbl_c2, _ = st.columns([1.8, 1.4, 4.8], vertical_alignment="center")
+                                with rem_lbl_c1:
+                                    st.markdown(
+                                        "<div style='font-weight:800; font-size:0.92rem; color:#0f766e;'>"
+                                        "💬 Panel Remarks <span style='color:#dc2626;'>(Mandatory *)</span></div>",
+                                        unsafe_allow_html=True,
+                                    )
+                                with rem_lbl_c2:
+                                    polish_p_clicked = st.form_submit_button(
+                                        "✨ Polish with AI",
+                                        disabled=is_locked or is_absent,
+                                        use_container_width=True,
+                                    )
+
                                 remarks = st.text_input(
                                     "Panel Remarks (Mandatory *)",
                                     placeholder="Enter panel evaluation remarks (required)...",
                                     key=p_rem_key,
+                                    label_visibility="collapsed",
                                     disabled=is_locked,
                                 )
+
+                                # Clickable quick-fill chips (work alongside manual typing)
+                                chip_c1, chip_c2, chip_c3, _ = st.columns([1.2, 1.8, 1.9, 3.1])
+                                chip_clicked = None
+                                with chip_c1:
+                                    if st.form_submit_button("💬 Good progress", disabled=is_locked or is_absent, use_container_width=True):
+                                        chip_clicked = "Good progress"
+                                with chip_c2:
+                                    if st.form_submit_button("💬 Improve literature survey", disabled=is_locked or is_absent, use_container_width=True):
+                                        chip_clicked = "Improve literature survey"
+                                with chip_c3:
+                                    if st.form_submit_button("💬 Needs clearer architecture", disabled=is_locked or is_absent, use_container_width=True):
+                                        chip_clicked = "Needs clearer architecture"
 
                                 if panel_exceed_errors and not is_absent:
                                     st.markdown(
@@ -1682,7 +1748,7 @@ with tab_panel:
                                         unsafe_allow_html=True,
                                     )
 
-                                bot_c1, bot_spacer, bot_c2, bot_c3 = st.columns([2.6, 2.4, 1.5, 1.8], vertical_alignment="center")
+                                bot_c1, bot_c2, _ = st.columns([2.2, 2.0, 3.8], vertical_alignment="center")
                                 with bot_c1:
                                     if is_absent:
                                         st.markdown('<div class="score-pill-ab" style="margin:0;">⚠️ Status: <span>AB (Absent)</span></div>', unsafe_allow_html=True)
@@ -1698,17 +1764,21 @@ with tab_panel:
                                             unsafe_allow_html=True,
                                         )
                                 with bot_c2:
-                                    polish_p_clicked = st.form_submit_button(
-                                        "✨ Polish with AI",
-                                        disabled=is_locked or is_absent,
-                                        use_container_width=True,
+                                    save_btn_label = (
+                                        "⚠️ Fix Exceeded Marks"
+                                        if (panel_exceed_errors and not is_absent)
+                                        else f"💾 Save {active_review_global} Marks"
                                     )
-                                with bot_c3:
                                     save_clicked = st.form_submit_button(
-                                        f"💾 Save {active_review_global} Marks",
-                                        disabled=is_locked,
+                                        save_btn_label,
+                                        disabled=is_locked or (bool(panel_exceed_errors) and not is_absent),
                                         use_container_width=True,
                                     )
+
+                            if chip_clicked and not is_locked and not is_absent:
+                                cur_r = str(st.session_state.get(p_rem_key, "")).strip()
+                                st.session_state[p_pending_key] = f"{cur_r}. {chip_clicked}" if cur_r else chip_clicked
+                                st.rerun()
 
                             if polish_p_clicked and not is_locked and not is_absent:
                                 raw_p_rem = str(st.session_state.get(p_rem_key, "")).strip()
@@ -1754,23 +1824,7 @@ with tab_panel:
                                     st.success(f"Saved {active_review_global} marks for {reg_no} ({stu_name}).")
                                     st.rerun()
 
-                    if not is_locked:
-                        if st.button(
-                            f"✅ Final Submit & Lock Panel {official_panel_no} ({active_review_global})",
-                            type="primary",
-                            disabled=(saved_count < total_stu_count),
-                            key="panel_final_submit",
-                        ):
-                            db.submit_panel(official_panel_no, active_user, review_name=active_review_global)
-                            db.append_audit(
-                                "PANEL_SUBMITTED",
-                                active_user,
-                                official_panel_no,
-                                "",
-                                f"Review={active_review_global}; Students={total_stu_count}",
-                            )
-                            st.success(f"Panel {official_panel_no} locked for {active_review_global}!")
-                            st.rerun()
+
         except Exception as e:
             st.error(f"Database error: {e}")
 
