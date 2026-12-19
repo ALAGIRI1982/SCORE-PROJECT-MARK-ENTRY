@@ -617,6 +617,32 @@ def norm_col_key(col_name: str) -> str:
     return re.sub(r"\s+", " ", str(col_name or "")).strip().lower()
 
 
+def get_criterion_icon(criterion_name: str) -> str:
+    """Return a matching emoji icon based on keywords in the criterion name."""
+    t = str(criterion_name or "").lower()
+    if any(k in t for k in ("title", "abstract", "summary", "intro")):
+        return "📄"
+    if any(k in t for k in ("literature", "survey", "problem", "review", "background")):
+        return "📖"
+    if any(k in t for k in ("objective", "scope", "goal", "aim")):
+        return "🎯"
+    if any(k in t for k in ("architecture", "design", "system", "model", "diagram", "method", "approach")):
+        return "⚙️"
+    if any(k in t for k in ("report", "document", "paper", "publication", "thesis", "result", "analysis")):
+        return "📊"
+    if any(k in t for k in ("implement", "code", "coding", "demo", "prototype", "software", "module")):
+        return "💻"
+    if any(k in t for k in ("present", "viva", "oral", "slide", "ppt", "comm", "qa", "question")):
+        return "🎤"
+    if any(k in t for k in ("novel", "innovat", "original", "creativ")):
+        return "💡"
+    if any(k in t for k in ("test", "validat", "evaluat", "perform", "accuracy")):
+        return "✅"
+    if any(k in t for k in ("team", "contrib", "progress", "regular", "punctual", "diary")):
+        return "👥"
+    return "📌"
+
+
 @st.cache_resource
 def _get_server_runtime():
     return {
@@ -1608,8 +1634,9 @@ with tab_panel:
                                         is_exceeded = (not is_absent) and (cur_val is not None) and (float(cur_val) > max_m or float(cur_val) < 0.0)
                                         card_cls = "mark-card-error" if is_exceeded else f"mark-card-{c_idx % 5}"
                                         with cols[col_idx]:
+                                            icon = get_criterion_icon(cname)
                                             st.markdown(
-                                                f'<div class="mark-card-wrap {card_cls}"><div class="mark-card-title">{esc(cname)}<br>(Max {max_m:.1f})</div></div>',
+                                                f'<div class="mark-card-wrap {card_cls}"><div class="mark-card-title">{icon} {esc(cname)}<br>(Max {max_m:.1f})</div></div>',
                                                 unsafe_allow_html=True,
                                             )
                                             val = st.number_input(
@@ -1975,8 +2002,9 @@ with tab_guide:
                                         is_exceeded = (not is_absent) and (cur_val is not None) and (float(cur_val) > max_m or float(cur_val) < 0.0)
                                         card_cls = "mark-card-error" if is_exceeded else f"mark-card-{c_idx % 5}"
                                         with cols[col_idx]:
+                                            icon = get_criterion_icon(cname)
                                             st.markdown(
-                                                f'<div class="mark-card-wrap {card_cls}"><div class="mark-card-title">{esc(cname)}<br>(Max {max_m:.1f})</div></div>',
+                                                f'<div class="mark-card-wrap {card_cls}"><div class="mark-card-title">{icon} {esc(cname)}<br>(Max {max_m:.1f})</div></div>',
                                                 unsafe_allow_html=True,
                                             )
                                             val = st.number_input(
