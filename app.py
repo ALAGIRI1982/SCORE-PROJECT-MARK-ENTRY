@@ -1395,13 +1395,13 @@ with tab_panel:
                         st.error(err_msg)
 
     if active_panel and active_user:
-        hdr_c1, hdr_c2 = st.columns([5, 1])
+        hdr_c1, hdr_c2, hdr_c3 = st.columns([4.6, 3.0, 1.3], vertical_alignment="center")
         with hdr_c1:
             st.markdown(
                 f'<div class="section-card-teal" style="margin:0;"><h3>📝 Panel Student Evaluation Entry — {esc(active_review_global)}</h3></div>',
                 unsafe_allow_html=True,
             )
-        with hdr_c2:
+        with hdr_c3:
             if st.button("🚪 Logout from Panel", key="panel_logout", use_container_width=True):
                 clear_panel_auth_state()
                 st.rerun()
@@ -1500,15 +1500,19 @@ with tab_panel:
 
                     total_stu_count = len(panel_students)
                     pct = int((saved_count / total_stu_count) * 100) if total_stu_count > 0 else 0
-                    st.markdown(
-                        f"""
-                        <div class="progress-banner">
-                            📊 {esc(active_review_global)} Progress: {saved_count} / {total_stu_count} saved for Panel {esc(official_panel_no)} ({pct}%)
-                            <div class="progress-track"><div class="progress-fill" style="width: {pct}%;"></div></div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
+                    with hdr_c2:
+                        st.markdown(
+                            f"""
+                            <div class="progress-banner" style="margin:0;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                                    <span>📊 {esc(active_review_global)} Progress: {saved_count} / {total_stu_count} saved for Panel {esc(official_panel_no)} ({pct}%)</span>
+                                    <span style="background:#10b981; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.75rem; font-weight:800;">{pct}%</span>
+                                </div>
+                                <div class="progress-track"><div class="progress-fill" style="width: {pct}%;"></div></div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
 
                     # Quick filter & searchable single-student selector (for random arrival order)
                     all_count = len(roster_rows)
@@ -1572,17 +1576,19 @@ with tab_panel:
                                     unsafe_allow_html=True,
                                 )
                             pill_cls = "ptype-pill-offcampus" if stu_proj_type == TYPE_OFFCAMPUS else "ptype-pill-inhouse"
-                            st.markdown(
-                                f'<div class="{pill_cls}">📂 {esc(active_review_global)} Rubric: {esc(stu_proj_type)} ({len(crit_records)} Criteria • Max {max_possible:.1f})</div>',
-                                unsafe_allow_html=True,
-                            )
-
-                            is_absent = st.checkbox(
-                                "Mark Student Absent (AB)",
-                                value=(prev_status == "AB"),
-                                key=f"ab_{active_review_global}_{reg_no}",
-                                disabled=is_locked,
-                            )
+                            meta_c1, meta_c2, _ = st.columns([2.2, 1.8, 3.0], vertical_alignment="center")
+                            with meta_c1:
+                                st.markdown(
+                                    f'<div class="{pill_cls}" style="margin:0;">📂 {esc(active_review_global)} Rubric: {esc(stu_proj_type)} ({len(crit_records)} Criteria • Max {max_possible:.1f})</div>',
+                                    unsafe_allow_html=True,
+                                )
+                            with meta_c2:
+                                is_absent = st.checkbox(
+                                    "Mark Student Absent (AB)",
+                                    value=(prev_status == "AB"),
+                                    key=f"ab_{active_review_global}_{reg_no}",
+                                    disabled=is_locked,
+                                )
 
                             with st.form(key=f"eval_form_{active_review_global}_{reg_no}", border=False):
                                 raw_entered_scores = {}
@@ -1636,45 +1642,46 @@ with tab_panel:
                                     st.session_state[p_rem_key] = st.session_state.pop(p_pending_key)
                                 elif p_rem_key not in st.session_state:
                                     st.session_state[p_rem_key] = default_rem
-                                pr_c1, pr_c2 = st.columns([4, 1])
-                                with pr_c1:
-                                    remarks = st.text_input(
-                                        "Panel Remarks (Mandatory *)",
-                                        placeholder="Enter panel evaluation remarks (required)...",
-                                        key=p_rem_key,
-                                        disabled=is_locked,
+                                remarks = st.text_input(
+                                    "Panel Remarks (Mandatory *)",
+                                    placeholder="Enter panel evaluation remarks (required)...",
+                                    key=p_rem_key,
+                                    disabled=is_locked,
+                                )
+
+                                if panel_exceed_errors and not is_absent:
+                                    st.markdown(
+                                        f'<div class="mark-val-error-banner">⚠️ <span>Fix validation errors: Score exceeds maximum allowed ({esc(", ".join(panel_exceed_errors))})</span></div>',
+                                        unsafe_allow_html=True,
                                     )
-                                with pr_c2:
-                                    st.write("")
-                                    st.write("")
+
+                                bot_c1, bot_spacer, bot_c2, bot_c3 = st.columns([2.6, 2.4, 1.5, 1.8], vertical_alignment="center")
+                                with bot_c1:
+                                    if is_absent:
+                                        st.markdown('<div class="score-pill-ab" style="margin:0;">⚠️ Status: <span>AB (Absent)</span></div>', unsafe_allow_html=True)
+                                    elif panel_exceed_errors:
+                                        st.markdown(
+                                            f'<div class="score-pill-error" style="margin:0;">🎯 Total Score: <span>-- / {max_possible:.1f}</span></div>'
+                                            f'<div class="invalid-score-badge" style="margin-left:6px;">⚠️ Invalid Score entered</div>',
+                                            unsafe_allow_html=True,
+                                        )
+                                    else:
+                                        st.markdown(
+                                            f'<div class="score-pill" style="margin:0;">🎯 Total Score: <span>{display_total:.1f} / {max_possible:.1f}</span></div>',
+                                            unsafe_allow_html=True,
+                                        )
+                                with bot_c2:
                                     polish_p_clicked = st.form_submit_button(
                                         "✨ Polish with AI",
                                         disabled=is_locked or is_absent,
                                         use_container_width=True,
                                     )
-
-                                if is_absent:
-                                    st.markdown('<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>', unsafe_allow_html=True)
-                                elif panel_exceed_errors:
-                                    st.markdown(
-                                        f'<div class="mark-val-error-banner">⚠️ <span>Fix validation errors: Score exceeds maximum allowed ({esc(", ".join(panel_exceed_errors))})</span></div>',
-                                        unsafe_allow_html=True,
+                                with bot_c3:
+                                    save_clicked = st.form_submit_button(
+                                        f"💾 Save {active_review_global} Marks",
+                                        disabled=is_locked,
+                                        use_container_width=True,
                                     )
-                                    st.markdown(
-                                        f'<div class="score-pill-error">🎯 Total Score: <span>-- / {max_possible:.1f}</span></div>'
-                                        f'<div class="invalid-score-badge">⚠️ Invalid Score entered</div>',
-                                        unsafe_allow_html=True,
-                                    )
-                                else:
-                                    st.markdown(
-                                        f'<div class="score-pill">🎯 Total Score: <span>{display_total:.1f} / {max_possible:.1f}</span></div>',
-                                        unsafe_allow_html=True,
-                                    )
-
-                                save_clicked = st.form_submit_button(
-                                    f"💾 Save {active_review_global} Marks for {reg_no}",
-                                    disabled=is_locked,
-                                )
 
                             if polish_p_clicked and not is_locked and not is_absent:
                                 raw_p_rem = str(st.session_state.get(p_rem_key, "")).strip()
