@@ -1870,7 +1870,7 @@ if tab_panel is not None:
                                       disabled=is_locked,
                                   )
 
-                              with st.form(key=f"eval_form_{active_review_global}_{reg_no}", border=False):
+                              with st.container():
                                   raw_entered_scores = {}
                                   display_total = 0.0
                                   panel_exceed_errors = []
@@ -1931,8 +1931,9 @@ if tab_panel is not None:
                                           unsafe_allow_html=True,
                                       )
                                   with rem_lbl_c2:
-                                      polish_p_clicked = st.form_submit_button(
+                                      polish_p_clicked = st.button(
                                           "✨ Polish with AI",
+                                          key=f"polish_p_{active_review_global}_{reg_no}",
                                           disabled=is_locked or is_absent,
                                           use_container_width=True,
                                       )
@@ -1949,13 +1950,13 @@ if tab_panel is not None:
                                   chip_c1, chip_c2, chip_c3, _ = st.columns([1.2, 1.8, 1.9, 3.1])
                                   chip_clicked = None
                                   with chip_c1:
-                                      if st.form_submit_button("💬 Good progress", disabled=is_locked or is_absent, use_container_width=True):
+                                      if st.button("💬 Good progress", key=f"chip1_{active_review_global}_{reg_no}", disabled=is_locked or is_absent, use_container_width=True):
                                           chip_clicked = "Good progress"
                                   with chip_c2:
-                                      if st.form_submit_button("💬 Improve literature survey", disabled=is_locked or is_absent, use_container_width=True):
+                                      if st.button("💬 Improve literature survey", key=f"chip2_{active_review_global}_{reg_no}", disabled=is_locked or is_absent, use_container_width=True):
                                           chip_clicked = "Improve literature survey"
                                   with chip_c3:
-                                      if st.form_submit_button("💬 Needs clearer architecture", disabled=is_locked or is_absent, use_container_width=True):
+                                      if st.button("💬 Needs clearer architecture", key=f"chip3_{active_review_global}_{reg_no}", disabled=is_locked or is_absent, use_container_width=True):
                                           chip_clicked = "Needs clearer architecture"
 
                                   if panel_exceed_errors and not is_absent:
@@ -1985,8 +1986,10 @@ if tab_panel is not None:
                                           if (panel_exceed_errors and not is_absent)
                                           else f"💾 Save {active_review_global} Marks"
                                       )
-                                      save_clicked = st.form_submit_button(
+                                      save_clicked = st.button(
                                           save_btn_label,
+                                          key=f"save_p_{active_review_global}_{reg_no}",
+                                          type="primary",
                                           disabled=is_locked or (bool(panel_exceed_errors) and not is_absent),
                                           use_container_width=True,
                                       )
@@ -2255,7 +2258,7 @@ if tab_guide is not None:
                                   disabled=is_guide_locked,
                               )
 
-                              with st.form(key=f"guide_eval_form_{reg_no}", border=False):
+                              with st.container():
                                   raw_entered_scores = {}
                                   display_total = 0.0
                                   guide_exceed_errors = []
@@ -2319,8 +2322,9 @@ if tab_guide is not None:
                                   with gr_c2:
                                       st.write("")
                                       st.write("")
-                                      polish_g_clicked = st.form_submit_button(
+                                      polish_g_clicked = st.button(
                                           "✨ Polish with AI",
+                                          key=f"polish_g_{reg_no}",
                                           disabled=is_guide_locked or is_absent,
                                           use_container_width=True,
                                       )
@@ -2343,7 +2347,7 @@ if tab_guide is not None:
                                           unsafe_allow_html=True,
                                       )
 
-                                  g_save_clicked = st.form_submit_button(f"💾 Save Guide Marks for {reg_no}", disabled=is_guide_locked)
+                                  g_save_clicked = st.button(f"💾 Save Guide Marks for {reg_no}", key=f"save_g_{reg_no}", type="primary", disabled=is_guide_locked or (bool(guide_exceed_errors) and not is_absent))
 
                               if polish_g_clicked and not is_guide_locked and not is_absent:
                                   raw_g_rem = str(st.session_state.get(g_rem_key, "")).strip()
