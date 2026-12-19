@@ -1052,10 +1052,13 @@ def extract_erp_from_guide_text(guide_text: str) -> str:
     text = str(guide_text or "").strip()
     if not text:
         return ""
-    labeled = re.search(r"\bERP(?:\s*ID|\s*NO\.?)?\s*[:#-]?\s*([A-Z0-9]{4,12})\b", text, re.IGNORECASE)
+    labeled = re.search(r"\bERP(?:\s*ID|\s*NO\.?)?\s*[:#-]?\s*([A-Z0-9]{1,12})\b", text, re.IGNORECASE)
     if labeled:
         return norm_erp(labeled.group(1))
-    digits = re.search(r"\b(\d{4,10})\b", text)
+    paren = re.search(r"\(\s*([A-Z0-9]{1,12})\s*\)", text)
+    if paren:
+        return norm_erp(paren.group(1))
+    digits = re.search(r"\b(\d{1,10})\b", text)
     if digits:
         return norm_erp(digits.group(1))
     return ""
