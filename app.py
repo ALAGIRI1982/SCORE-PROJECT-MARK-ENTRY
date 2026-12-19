@@ -1368,7 +1368,7 @@ st.markdown(
         <div class="banner-icon">🎓</div>
         <div>
             <h2><span class="gold-title">VIT SCORE</span> — PROJECT REVIEW EVALUATION PORTAL</h2>
-            <p>School of Computer Science and Engineering &amp; Information Systems • 4-Mark Multi-Review Evaluation System</p>
+            <p>School of Computer Science and Engineering &amp; Information Systems • Multi-Review Evaluation System</p>
         </div>
     </div>
     """,
