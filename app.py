@@ -1805,14 +1805,30 @@ if tab_panel is not None:
                                   key=sel_key,
                               )
                           cur_idx = filtered_regs.index(selected_reg)
+                          def _go_prev(_k=sel_key, _regs=filtered_regs, _i=cur_idx):
+                              if _i > 0:
+                                  st.session_state[_k] = _regs[_i - 1]
+
+                          def _go_next(_k=sel_key, _regs=filtered_regs, _i=cur_idx):
+                              if _i < len(_regs) - 1:
+                                  st.session_state[_k] = _regs[_i + 1]
+
                           with sel_prev:
-                              if st.button("← Prev", disabled=(cur_idx <= 0), key=f"prev_{sel_key}", use_container_width=True):
-                                  st.session_state[sel_key] = filtered_regs[cur_idx - 1]
-                                  st.rerun()
+                              st.button(
+                                  "← Prev",
+                                  disabled=(cur_idx <= 0),
+                                  key=f"prev_{sel_key}",
+                                  on_click=_go_prev,
+                                  use_container_width=True,
+                              )
                           with sel_next:
-                              if st.button("Next →", disabled=(cur_idx >= len(filtered_regs) - 1), key=f"next_{sel_key}", use_container_width=True):
-                                  st.session_state[sel_key] = filtered_regs[cur_idx + 1]
-                                  st.rerun()
+                              st.button(
+                                  "Next →",
+                                  disabled=(cur_idx >= len(filtered_regs) - 1),
+                                  key=f"next_{sel_key}",
+                                  on_click=_go_next,
+                                  use_container_width=True,
+                              )
 
                           info = student_lookup[selected_reg]
                           reg_no = info["reg_no"]
