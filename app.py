@@ -502,7 +502,7 @@ st.markdown(
     .kpi-cyan { background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%); }
 
     /* Tab bar container */
-    [data-baseweb="tab-list"] {
+    div[data-testid="stTabs"] div[data-baseweb="tab-list"] {
         background: #f1f5fe !important;
         padding: 6px 8px 0 8px !important;
         border-radius: 999px !important;
@@ -510,43 +510,47 @@ st.markdown(
         box-shadow: 0 4px 14px rgba(30, 64, 175, 0.08) !important;
         gap: 6px !important;
         border-bottom: none !important;
+        display: inline-flex !important;
+        width: fit-content !important;
     }
 
-    /* Hide Streamlit's default bottom line */
-    [data-baseweb="tab-border"] {
+    /* Hide Streamlit's default gray bottom line */
+    div[data-testid="stTabs"] div[data-baseweb="tab-border"] {
         display: none !important;
+        height: 0 !important;
+        background: transparent !important;
     }
 
-    /* Change Streamlit's red active underline to blue */
-    [data-baseweb="tab-highlight"] {
+    /* Replace Streamlit's red active underline with blue */
+    div[data-testid="stTabs"] div[data-baseweb="tab-highlight"] {
         background-color: #1d4ed8 !important;
         height: 3px !important;
         border-radius: 999px !important;
     }
 
     /* Inactive pill tabs */
-    button[data-baseweb="tab"] {
+    div[data-testid="stTabs"] button[data-baseweb="tab"] {
         background: transparent !important;
         border-radius: 999px 999px 0 0 !important;
         padding: 10px 22px 12px 22px !important;
         border: none !important;
         transition: all 0.2s ease !important;
     }
-    button[data-baseweb="tab"] p {
+    div[data-testid="stTabs"] button[data-baseweb="tab"] p {
         color: #1e3a5f !important;
         font-weight: 700 !important;
         font-size: 0.96rem !important;
     }
-    button[data-baseweb="tab"]:hover {
+    div[data-testid="stTabs"] button[data-baseweb="tab"]:hover {
         background: rgba(255, 255, 255, 0.65) !important;
     }
 
     /* Active pill tab (white pill + dark blue text) */
-    button[data-baseweb="tab"][aria-selected="true"] {
+    div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
         background: #ffffff !important;
         box-shadow: 0 2px 10px rgba(37, 99, 235, 0.12) !important;
     }
-    button[data-baseweb="tab"][aria-selected="true"] p {
+    div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] p {
         color: #1e3a8a !important;
         font-weight: 800 !important;
     }
