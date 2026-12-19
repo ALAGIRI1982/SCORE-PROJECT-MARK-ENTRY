@@ -101,15 +101,91 @@ st.markdown(
         color: #0f172a !important;
     }
 
+    .vit-topbar {
+        background: linear-gradient(90deg, #0b2255 0%, #163a8c 60%, #1e3a8a 100%);
+        padding: 14px 28px;
+        border-radius: 14px;
+        margin-bottom: 14px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        box-shadow: 0 8px 20px rgba(11, 34, 85, 0.25);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+    .vit-brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+    }
+    .vit-brand-logo {
+        font-size: 1.7rem;
+        font-weight: 800;
+        color: #ffffff !important;
+        letter-spacing: 1px;
+        line-height: 1;
+    }
+    .vit-brand-sub {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #e2e8f0 !important;
+        line-height: 1.15;
+    }
+    .vit-topbar-pill {
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        color: #ffffff !important;
+        padding: 6px 16px;
+        border-radius: 999px;
+        font-size: 0.80rem;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+    }
+    .vit-topbar-pill span {
+        color: #fde047 !important;
+    }
+    .auth-card-head-blue {
+        background: linear-gradient(90deg, #1d4ed8 0%, #3b82f6 100%);
+        color: #ffffff !important;
+        padding: 10px 16px;
+        border-radius: 12px 12px 0 0;
+        font-weight: 700;
+        font-size: 0.92rem;
+        margin-bottom: -8px;
+        box-shadow: 0 4px 10px rgba(29, 78, 216, 0.18);
+    }
+    .auth-card-head-green {
+        background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+        color: #ffffff !important;
+        padding: 10px 16px;
+        border-radius: 12px 12px 0 0;
+        font-weight: 700;
+        font-size: 0.92rem;
+        margin-bottom: -8px;
+        box-shadow: 0 4px 10px rgba(5, 150, 105, 0.18);
+    }
     .banner-box {
-        background: linear-gradient(125deg, #4c1d95 0%, #7c3aed 38%, #db2777 75%, #f59e0b 100%);
-        padding: 26px 32px;
+        background: linear-gradient(120deg, #1d4ed8 0%, #4f46e5 45%, #7e22ce 100%);
+        padding: 22px 30px;
         border-radius: 18px;
-        margin-bottom: 22px;
-        border: 2px solid rgba(255, 255, 255, 0.35);
-        box-shadow: 0 12px 28px rgba(109, 40, 217, 0.28);
+        margin-bottom: 18px;
+        border: 2px solid rgba(255, 255, 255, 0.28);
+        box-shadow: 0 12px 28px rgba(67, 56, 202, 0.28);
         position: relative;
         overflow: hidden;
+        display: flex;
+        align-items: center;
+        gap: 20px;
+    }
+    .banner-icon {
+        font-size: 3.1rem;
+        line-height: 1;
+        padding-right: 18px;
+        border-right: 2px solid rgba(255, 255, 255, 0.35);
+    }
+    .banner-box h2 span.gold-title {
+        color: #facc15 !important;
     }
     .banner-badge {
         display: inline-block;
@@ -1277,10 +1353,23 @@ guide_open_global = db.is_guide_entry_enabled()
 
 st.markdown(
     f"""
+    <div class="vit-topbar">
+        <div class="vit-brand">
+            <div>
+                <div class="vit-brand-logo">VIT</div>
+                <div class="vit-brand-sub">Vellore Institute<br>of Technology</div>
+            </div>
+        </div>
+        <div class="vit-topbar-pill">
+            <span>★</span> Vellore Institute of Technology &bull; Active Review: {esc(active_review_global)} &bull; Guide: {'Open' if guide_open_global else 'Closed'}
+        </div>
+    </div>
     <div class="banner-box">
-        <div class="banner-badge">✨ VELLORE INSTITUTE OF TECHNOLOGY • ACTIVE REVIEW: {esc(active_review_global)} • GUIDE: {'OPEN' if guide_open_global else 'CLOSED'}</div>
-        <h2>🎓 VIT SCORE — PROJECT REVIEW EVALUATION PORTAL</h2>
-        <p>School of Computer Science and Engineering &amp; Information Systems • 4-Mark Multi-Review Evaluation System</p>
+        <div class="banner-icon">🎓</div>
+        <div>
+            <h2><span class="gold-title">VIT SCORE</span> — PROJECT REVIEW EVALUATION PORTAL</h2>
+            <p>School of Computer Science and Engineering &amp; Information Systems • 4-Mark Multi-Review Evaluation System</p>
+        </div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -1310,15 +1399,26 @@ with tab_panel:
             f'<div class="section-card"><h3>🔑 Panel In-charge OTP Authentication — {esc(active_review_global)}</h3></div>',
             unsafe_allow_html=True,
         )
-        col1, col2, col3 = st.columns([2, 2, 1])
+        col1, col2 = st.columns(2, gap="large")
         with col1:
-            panel_input = st.text_input("Panel Number (e.g., P1 or 1)", key="panel_no_input").strip().upper()
+            st.markdown('<div class="auth-card-head-blue">🔢 Panel Number (e.g., P1 or 1)</div>', unsafe_allow_html=True)
+            panel_input = st.text_input(
+                "Panel Number (e.g., P1 or 1)",
+                placeholder="Enter Panel Number",
+                label_visibility="collapsed",
+                key="panel_no_input",
+            ).strip().upper()
         with col2:
-            user_input = st.text_input("Registered Full VIT Email (with @domain)", key="faculty_user_input").strip().lower()
-        with col3:
-            st.write("")
-            st.write("")
-            send_otp_btn = st.button("📧 Send OTP", type="primary", use_container_width=True, key="panel_send_otp")
+            st.markdown('<div class="auth-card-head-green">✅ Registered Full VIT Email (with @domain)</div>', unsafe_allow_html=True)
+            user_input = st.text_input(
+                "Registered Full VIT Email (with @domain)",
+                placeholder="Enter your VIT Email ID",
+                label_visibility="collapsed",
+                key="faculty_user_input",
+            ).strip().lower()
+        _, otp_btn_col = st.columns([3.2, 1.0])
+        with otp_btn_col:
+            send_otp_btn = st.button("📨 Send OTP", type="primary", use_container_width=True, key="panel_send_otp")
 
         if send_otp_btn:
             if not panel_input or not user_input:
