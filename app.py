@@ -452,31 +452,53 @@ st.markdown(
     .kpi-amber { background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%); }
     .kpi-cyan { background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%); }
 
+    /* Tab bar container */
     [data-baseweb="tab-list"] {
-        background: rgba(255, 255, 255, 0.9) !important;
-        backdrop-filter: blur(8px);
-        padding: 8px 12px;
-        border-radius: 14px;
-        border: 1.5px solid #ddd6fe;
-        box-shadow: 0 4px 14px rgba(109, 40, 217, 0.08);
-        gap: 10px;
+        background: #f1f5fe !important;
+        padding: 6px 8px 0 8px !important;
+        border-radius: 999px !important;
+        border: 1px solid #dbeafe !important;
+        box-shadow: 0 4px 14px rgba(30, 64, 175, 0.08) !important;
+        gap: 6px !important;
+        border-bottom: none !important;
     }
+
+    /* Hide Streamlit's default bottom line */
+    [data-baseweb="tab-border"] {
+        display: none !important;
+    }
+
+    /* Change Streamlit's red active underline to blue */
+    [data-baseweb="tab-highlight"] {
+        background-color: #1d4ed8 !important;
+        height: 3px !important;
+        border-radius: 999px !important;
+    }
+
+    /* Inactive pill tabs */
     button[data-baseweb="tab"] {
-        border-radius: 10px !important;
-        padding: 10px 20px !important;
+        background: transparent !important;
+        border-radius: 999px 999px 0 0 !important;
+        padding: 10px 22px 12px 22px !important;
+        border: none !important;
         transition: all 0.2s ease !important;
     }
     button[data-baseweb="tab"] p {
-        color: #475569 !important;
+        color: #1e3a5f !important;
         font-weight: 700 !important;
-        font-size: 0.98rem !important;
+        font-size: 0.96rem !important;
     }
+    button[data-baseweb="tab"]:hover {
+        background: rgba(255, 255, 255, 0.65) !important;
+    }
+
+    /* Active pill tab (white pill + dark blue text) */
     button[data-baseweb="tab"][aria-selected="true"] {
-        background: linear-gradient(120deg, #6d28d9 0%, #2563eb 100%) !important;
-        box-shadow: 0 4px 12px rgba(109, 40, 217, 0.28) !important;
+        background: #ffffff !important;
+        box-shadow: 0 2px 10px rgba(37, 99, 235, 0.12) !important;
     }
     button[data-baseweb="tab"][aria-selected="true"] p {
-        color: #ffffff !important;
+        color: #1e3a8a !important;
         font-weight: 800 !important;
     }
 
@@ -1368,7 +1390,7 @@ st.markdown(
         <div class="banner-icon">🎓</div>
         <div>
             <h2><span class="gold-title">VIT SCORE</span> — PROJECT REVIEW EVALUATION PORTAL</h2>
-            <p>School of Computer Science and Engineering &amp; Information Systems • Multi-Review Evaluation System</p>
+            <p>School of Computer Science and Engineering &amp; Information Systems • 4-Mark Multi-Review Evaluation System</p>
         </div>
     </div>
     """,
