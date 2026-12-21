@@ -55,7 +55,7 @@ st.markdown(
         backdrop-filter: blur(12px);
     }
 
-    /* High-contrast sidebar */
+    /* High-contrast sidebar + st.navigation section header override */
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #0b1126 0%, #1b1749 55%, #2d0f3e 100%) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.16);
@@ -63,24 +63,29 @@ st.markdown(
     [data-testid="stSidebar"] [data-testid="stSidebarNav"] {
         padding-top: 0.6rem;
     }
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] > ul > div:first-child,
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] li:first-child > div,
     [data-testid="stSidebar"] [data-testid="stSidebarNavSectionHeader"],
-    [data-testid="stSidebar"] [data-testid="stSidebarNav"] h2 {
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] h2,
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] h3 {
         color: #e2e8f0 !important;
+        -webkit-text-fill-color: #e2e8f0 !important;
         font-size: 0.78rem !important;
         font-weight: 700 !important;
         letter-spacing: 0.09em !important;
         opacity: 1 !important;
     }
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] p,
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] span,
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"],
-    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] span,
-    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] p,
-    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] svg,
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] *,
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"],
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"] *,
     [data-testid="stSidebar"] [data-testid="stRadio"] label,
     [data-testid="stSidebar"] [data-testid="stRadio"] label *,
     [data-testid="stSidebarCollapseButton"] svg {
         color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
         fill: #ffffff !important;
         opacity: 1 !important;
     }
