@@ -102,6 +102,10 @@ def ensure_schema() -> None:
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         """,
+        # Existing installations may have an older guides table. CREATE TABLE IF NOT
+        # EXISTS does not add columns, so migrate the live table explicitly.
+        "ALTER TABLE public.guides ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE public.guides ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
         """
         CREATE TABLE IF NOT EXISTS public.master_students (
             reg_no TEXT PRIMARY KEY,
