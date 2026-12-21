@@ -34,11 +34,37 @@ def _table_to_df(query: str, params: dict | None = None) -> pd.DataFrame:
         return pd.DataFrame(rows, columns=cols)
 
 
+def _quote_ident(ident: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", ident):
+        raise ValueError(f"Unsafe SQL identifier: {ident!r}")
+    return f'"{ident}"'
+
+
+def _to_optional_float(val) -> float | None:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return None
+    s = str(val).strip()
+    if not s or s.upper() == "AB":
+        return None
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_optional_timestamp(val) -> str | None:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return None
+    s = str(val).strip()
+    return s or None
+
+
 def _expand_jsonb_scores(df: pd.DataFrame) -> pd.DataFrame:
     """Flatten JSONB `scores` column into top-level criterion columns for UI & Excel exports."""
     if df.empty or "scores" not in df.columns:
         return df
     expanded_rows = []
+    base_cols = set(df.columns) - {"scores"}
     for _, row in df.iterrows():
         base = row.drop("scores").to_dict()
         raw_scores = row.get("scores")
@@ -48,7 +74,9 @@ def _expand_jsonb_scores(df: pd.DataFrame) -> pd.DataFrame:
             except Exception:
                 raw_scores = {}
         if isinstance(raw_scores, dict):
-            base.update(raw_scores)
+            for k, v in raw_scores.items():
+                target_key = f"score_{k}" if k in base_cols else k
+                base[target_key] = v
         expanded_rows.append(base)
     return pd.DataFrame(expanded_rows)
 
@@ -56,7 +84,9 @@ def _expand_jsonb_scores(df: pd.DataFrame) -> pd.DataFrame:
 def _safe_sql_alias(name: str) -> str:
     """Convert a criterion, review, or project type name into a clean lowercase SQL identifier."""
     s = re.sub(r"[^a-zA-Z0-9]+", "_", str(name).strip()).strip("_").lower()
-    return s or "criterion"
+    if not s or s[0].isdigit():
+        s = f"c_{s}" if s else "criterion"
+    return s
 
 
 # ---------------------------------------------------------
@@ -85,7 +115,11 @@ def set_active_review(review_name: str, actor: str = "admin"):
             ),
             {"val": str(review_name).strip(), "actor": actor},
         )
-    st.cache_data.clear()
+    get_active_review.clear()
+    read_criteria.clear()
+    read_marks.clear()
+    read_submitted_panels.clear()
+    read_consolidated_summary.clear()
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -112,7 +146,7 @@ def set_guide_entry_enabled(enabled: bool, actor: str = "admin"):
             ),
             {"val": val, "actor": actor},
         )
-    st.cache_data.clear()
+    is_guide_entry_enabled.clear()
 
 
 # ---------------------------------------------------------
@@ -130,20 +164,28 @@ def rebuild_panel_marks_views(review_name: str | None = None):
         return
 
     r_slug = _safe_sql_alias(rname)
-    rn_safe = rname.replace("'", "''")
 
     with get_engine().begin() as conn:
         for proj_type, group in crit_df.groupby("project_type"):
             p_slug = _safe_sql_alias(proj_type)
-            view_name = f"panel_marks_{r_slug}_{p_slug}_view"
+            view_name = _quote_ident(f"panel_marks_{r_slug}_{p_slug}_view")
 
             score_cols = []
             for _, row in group.iterrows():
-                raw_name = str(row["criterion_name"]).strip().replace("'", "''")
-                alias = _safe_sql_alias(row["criterion_name"])
-                score_cols.append(f"scores ->> '{raw_name}' AS \"{alias}\"")
+                raw_name = str(row["criterion_name"]).strip()
+                alias = _quote_ident(_safe_sql_alias(raw_name))
+                score_cols.append(f"scores ->> :crit_{alias} AS {alias}")
 
-            cols_sql = ",\n                        ".join(score_cols)
+            # Build parameterized JSONB key extraction safely using literal SQL-escaped keys
+            # (PostgreSQL CREATE VIEW does not support bind parameters).
+            escaped_cols = []
+            for _, row in group.iterrows():
+                raw_name = str(row["criterion_name"]).strip().replace("'", "''")
+                alias = _quote_ident(_safe_sql_alias(row["criterion_name"]))
+                escaped_cols.append(f"scores ->> '{raw_name}' AS {alias}")
+
+            cols_sql = ",\n                        ".join(escaped_cols)
+            rn_safe = str(rname).replace("'", "''")
             pt_safe = str(proj_type).replace("'", "''")
 
             conn.execute(text(f"DROP VIEW IF EXISTS public.{view_name};"))
@@ -181,15 +223,15 @@ def rebuild_guide_marks_views():
     with get_engine().begin() as conn:
         for proj_type, group in crit_df.groupby("project_type"):
             p_slug = _safe_sql_alias(proj_type)
-            view_name = f"guide_marks_{p_slug}_view"
+            view_name = _quote_ident(f"guide_marks_{p_slug}_view")
 
-            score_cols = []
+            escaped_cols = []
             for _, row in group.iterrows():
                 raw_name = str(row["criterion_name"]).strip().replace("'", "''")
-                alias = _safe_sql_alias(row["criterion_name"])
-                score_cols.append(f"scores ->> '{raw_name}' AS \"{alias}\"")
+                alias = _quote_ident(_safe_sql_alias(raw_name))
+                escaped_cols.append(f"scores ->> '{raw_name}' AS {alias}")
 
-            cols_sql = ",\n                        ".join(score_cols)
+            cols_sql = ",\n                        ".join(escaped_cols)
             pt_safe = str(proj_type).replace("'", "''")
 
             conn.execute(text(f"DROP VIEW IF EXISTS public.{view_name};"))
@@ -225,8 +267,8 @@ def rebuild_consolidated_summary_view():
     guide_cols = []
     for _, row in g_crit_df.iterrows():
         raw_name = str(row["criterion_name"]).strip().replace("'", "''")
-        alias = f"guide_{_safe_sql_alias(row['criterion_name'])}"
-        guide_cols.append(f"gm.scores ->> '{raw_name}' AS \"{alias}\"")
+        alias = _quote_ident(f"guide_{_safe_sql_alias(row['criterion_name'])}")
+        guide_cols.append(f"gm.scores ->> '{raw_name}' AS {alias}")
 
     guide_cols_sql = (",\n                        " + ",\n                        ".join(guide_cols)) if guide_cols else ""
 
@@ -288,21 +330,36 @@ def read_students(panel_no: str | None = None) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def read_criteria(is_guide: bool = False, review_name: str | None = None) -> pd.DataFrame:
-    if is_guide:
-        return _table_to_df(
-            'SELECT project_type AS "Project_Type", criterion_id AS "Criterion_ID", '
-            'criterion_name AS "Criterion_Name", max_marks AS "Max_Marks" '
-            "FROM guide_criteria ORDER BY project_type, criterion_id"
-        )
-    rname = review_name or get_active_review()
+def _read_panel_criteria_cached(review_name: str) -> pd.DataFrame:
     return _table_to_df(
         'SELECT project_type AS "Project_Type", criterion_id AS "Criterion_ID", '
         'criterion_name AS "Criterion_Name", max_marks AS "Max_Marks", '
         'review_name AS "Review_Name" '
         "FROM panel_criteria WHERE review_name = :rn ORDER BY project_type, criterion_id",
-        {"rn": rname},
+        {"rn": review_name},
     )
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _read_guide_criteria_cached() -> pd.DataFrame:
+    return _table_to_df(
+        'SELECT project_type AS "Project_Type", criterion_id AS "Criterion_ID", '
+        'criterion_name AS "Criterion_Name", max_marks AS "Max_Marks" '
+        "FROM guide_criteria ORDER BY project_type, criterion_id"
+    )
+
+
+def read_criteria(is_guide: bool = False, review_name: str | None = None) -> pd.DataFrame:
+    if is_guide:
+        return _read_guide_criteria_cached()
+    rname = review_name or get_active_review()
+    return _read_panel_criteria_cached(rname)
+
+
+read_criteria.clear = lambda: (
+    _read_panel_criteria_cached.clear(),
+    _read_guide_criteria_cached.clear(),
+)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -314,28 +371,25 @@ def read_guides() -> pd.DataFrame:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
-def read_marks(
-    project_type: str | None = None,
-    is_guide: bool = False,
-    review_name: str | None = None,
-) -> pd.DataFrame:
-    if is_guide:
-        select_cols = (
-            'guide_erp AS "Guide_ERP", guide_name AS "Guide_Name", '
-            'panel_no AS "Panel_No", reg_no AS "Reg_No", student_name AS "Student_Name", '
-            'project_type AS "Project_Type", status AS "Status", total_marks AS "Total_Marks", '
-            'remarks AS "Remarks", updated_by AS "Updated_By", updated_at AS "Updated_At", scores'
+def _read_guide_marks_cached(project_type: str | None = None) -> pd.DataFrame:
+    select_cols = (
+        'guide_erp AS "Guide_ERP", guide_name AS "Guide_Name", '
+        'panel_no AS "Panel_No", reg_no AS "Reg_No", student_name AS "Student_Name", '
+        'project_type AS "Project_Type", status AS "Status", total_marks AS "Total_Marks", '
+        'remarks AS "Remarks", updated_by AS "Updated_By", updated_at AS "Updated_At", scores'
+    )
+    if project_type:
+        df = _table_to_df(
+            f"SELECT {select_cols} FROM guide_marks WHERE project_type = :pt ORDER BY panel_no, reg_no",
+            {"pt": project_type},
         )
-        if project_type:
-            df = _table_to_df(
-                f"SELECT {select_cols} FROM guide_marks WHERE project_type = :pt ORDER BY panel_no, reg_no",
-                {"pt": project_type},
-            )
-        else:
-            df = _table_to_df(f"SELECT {select_cols} FROM guide_marks ORDER BY panel_no, reg_no")
-        return _expand_jsonb_scores(df)
+    else:
+        df = _table_to_df(f"SELECT {select_cols} FROM guide_marks ORDER BY panel_no, reg_no")
+    return _expand_jsonb_scores(df)
 
-    rname = review_name or get_active_review()
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _read_panel_marks_cached(review_name: str, project_type: str | None = None) -> pd.DataFrame:
     select_cols = (
         'review_name AS "Review_Name", panel_no AS "Panel_No", reg_no AS "Reg_No", '
         'student_name AS "Student_Name", project_type AS "Project_Type", '
@@ -345,14 +399,31 @@ def read_marks(
         df = _table_to_df(
             f"SELECT {select_cols} FROM panel_marks "
             f"WHERE review_name = :rn AND project_type = :pt ORDER BY panel_no, reg_no",
-            {"rn": rname, "pt": project_type},
+            {"rn": review_name, "pt": project_type},
         )
     else:
         df = _table_to_df(
             f"SELECT {select_cols} FROM panel_marks WHERE review_name = :rn ORDER BY panel_no, reg_no",
-            {"rn": rname},
+            {"rn": review_name},
         )
     return _expand_jsonb_scores(df)
+
+
+def read_marks(
+    project_type: str | None = None,
+    is_guide: bool = False,
+    review_name: str | None = None,
+) -> pd.DataFrame:
+    if is_guide:
+        return _read_guide_marks_cached(project_type)
+    rname = review_name or get_active_review()
+    return _read_panel_marks_cached(rname, project_type)
+
+
+read_marks.clear = lambda: (
+    _read_guide_marks_cached.clear(),
+    _read_panel_marks_cached.clear(),
+)
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -361,14 +432,21 @@ def read_consolidated_summary() -> pd.DataFrame:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
-def read_submitted_panels(review_name: str | None = None) -> pd.DataFrame:
-    rname = review_name or get_active_review()
+def _read_submitted_panels_cached(review_name: str) -> pd.DataFrame:
     return _table_to_df(
         'SELECT panel_no AS "Panel_No", submitted_by AS "Submitted_By", '
         'submitted_at AS "Submitted_At", review_name AS "Review_Name" '
         "FROM submitted_panels WHERE review_name = :rn ORDER BY panel_no",
-        {"rn": rname},
+        {"rn": review_name},
     )
+
+
+def read_submitted_panels(review_name: str | None = None) -> pd.DataFrame:
+    rname = review_name or get_active_review()
+    return _read_submitted_panels_cached(rname)
+
+
+read_submitted_panels.clear = _read_submitted_panels_cached.clear
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -394,6 +472,8 @@ def read_audit_log() -> pd.DataFrame:
 # ---------------------------------------------------------
 def upsert_panel_mark(record: dict, scores: dict, review_name: str | None = None):
     rname = review_name or get_active_review()
+    status = str(record.get("Status", "")).strip().upper()
+    total_marks = None if status == "AB" else _to_optional_float(record.get("Total_Marks"))
     with get_engine().begin() as conn:
         conn.execute(
             text(
@@ -418,8 +498,8 @@ def upsert_panel_mark(record: dict, scores: dict, review_name: str | None = None
                 "reg_no": str(record.get("Reg_No", "")),
                 "student_name": str(record.get("Student_Name", "")),
                 "project_type": str(record.get("Project_Type", "")),
-                "status": str(record.get("Status", "")),
-                "total_marks": str(record.get("Total_Marks", "")),
+                "status": status,
+                "total_marks": total_marks,
                 "remarks": str(record.get("Remarks", "")),
                 "scores": json.dumps(scores),
             },
@@ -429,6 +509,9 @@ def upsert_panel_mark(record: dict, scores: dict, review_name: str | None = None
 
 
 def upsert_guide_mark(record: dict, scores: dict):
+    status = str(record.get("Status", "")).strip().upper()
+    total_marks = None if status == "AB" else _to_optional_float(record.get("Total_Marks"))
+    updated_at = _to_optional_timestamp(record.get("Updated_At"))
     with get_engine().begin() as conn:
         conn.execute(
             text(
@@ -436,7 +519,7 @@ def upsert_guide_mark(record: dict, scores: dict):
                 INSERT INTO guide_marks
                     (guide_erp, guide_name, panel_no, reg_no, student_name, project_type, status, total_marks, remarks, updated_by, updated_at, scores)
                 VALUES
-                    (:guide_erp, :guide_name, :panel_no, :reg_no, :student_name, :project_type, :status, :total_marks, :remarks, :updated_by, :updated_at, CAST(:scores AS JSONB))
+                    (:guide_erp, :guide_name, :panel_no, :reg_no, :student_name, :project_type, :status, :total_marks, :remarks, :updated_by, COALESCE(CAST(:updated_at AS TIMESTAMPTZ), NOW()), CAST(:scores AS JSONB))
                 ON CONFLICT (reg_no) DO UPDATE SET
                     guide_erp = EXCLUDED.guide_erp,
                     guide_name = EXCLUDED.guide_name,
@@ -458,11 +541,11 @@ def upsert_guide_mark(record: dict, scores: dict):
                 "reg_no": str(record.get("Reg_No", "")),
                 "student_name": str(record.get("Student_Name", "")),
                 "project_type": str(record.get("Project_Type", "")),
-                "status": str(record.get("Status", "")),
-                "total_marks": str(record.get("Total_Marks", "")),
+                "status": status,
+                "total_marks": total_marks,
                 "remarks": str(record.get("Remarks", "")),
                 "updated_by": str(record.get("Updated_By", "")),
-                "updated_at": str(record.get("Updated_At", "")),
+                "updated_at": updated_at,
                 "scores": json.dumps(scores),
             },
         )
@@ -551,6 +634,7 @@ def replace_table_df(table_name: str, df: pd.DataFrame, review_name: str | None 
     allowed_tables = {"panels", "students", "panel_criteria", "guide_criteria", "guides"}
     if table_name not in allowed_tables:
         raise ValueError(f"Table '{table_name}' is not allowed for replacement.")
+    quoted_table = _quote_ident(table_name)
 
     clean_df = df.copy()
     clean_df.columns = [c.strip().lower() for c in clean_df.columns]
@@ -561,24 +645,39 @@ def replace_table_df(table_name: str, df: pd.DataFrame, review_name: str | None 
         with get_engine().begin() as conn:
             conn.execute(text("DELETE FROM panel_criteria WHERE review_name = :rn"), {"rn": rname})
             if not clean_df.empty:
-                clean_df.to_sql("panel_criteria", conn, if_exists="append", index=False)
+                clean_df.to_sql(
+                    "panel_criteria", conn, if_exists="append", index=False, method="multi", chunksize=500
+                )
         rebuild_panel_marks_views(rname)
+        read_criteria.clear()
+        read_consolidated_summary.clear()
 
     elif table_name == "guide_criteria":
         with get_engine().begin() as conn:
-            conn.execute(text("TRUNCATE TABLE guide_criteria"))
+            conn.execute(text(f"TRUNCATE TABLE {quoted_table}"))
             if not clean_df.empty:
-                clean_df.to_sql("guide_criteria", conn, if_exists="append", index=False)
+                clean_df.to_sql(
+                    "guide_criteria", conn, if_exists="append", index=False, method="multi", chunksize=500
+                )
         rebuild_guide_marks_views()
         rebuild_consolidated_summary_view()
+        read_criteria.clear()
+        read_consolidated_summary.clear()
 
     else:
         with get_engine().begin() as conn:
-            conn.execute(text(f"TRUNCATE TABLE {table_name}"))
+            conn.execute(text(f"TRUNCATE TABLE {quoted_table}"))
             if not clean_df.empty:
-                clean_df.to_sql(table_name, conn, if_exists="append", index=False)
-
-    st.cache_data.clear()
+                clean_df.to_sql(
+                    table_name, conn, if_exists="append", index=False, method="multi", chunksize=500
+                )
+        if table_name == "panels":
+            read_panels.clear()
+        elif table_name == "students":
+            read_students.clear()
+            read_consolidated_summary.clear()
+        elif table_name == "guides":
+            read_guides.clear()
 
 
 def clear_all_marks_and_locks(review_name: str | None = None):
@@ -592,4 +691,7 @@ def clear_all_marks_and_locks(review_name: str | None = None):
             conn.execute(text("TRUNCATE TABLE guide_marks"))
             conn.execute(text("TRUNCATE TABLE submitted_panels"))
             conn.execute(text("TRUNCATE TABLE submitted_guides"))
-    st.cache_data.clear()
+    read_marks.clear()
+    read_submitted_panels.clear()
+    read_submitted_guides.clear()
+    read_consolidated_summary.clear()
