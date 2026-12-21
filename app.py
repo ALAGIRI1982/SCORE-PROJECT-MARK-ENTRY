@@ -1,8 +1,9 @@
-"""VIT SCORE unified Streamlit portal with a colorful ambient GUI.
+"""VIT SCORE unified Streamlit portal with a single banner and high-contrast sidebar.
 
 Run with: streamlit run app.py
 The two application modules remain separate pages and retain separate data stores.
 """
+from pathlib import Path
 import streamlit as st
 
 st.set_page_config(
@@ -12,154 +13,135 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+BANNER_PATH = Path("assets/vit_score_banner.png")
+
 st.markdown(
     """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
     :root {
-        --bg-1: #0b1026;
-        --bg-2: #161d4a;
-        --accent-cyan: #22d3ee;
-        --accent-violet: #a855f7;
-        --accent-rose: #f43f5e;
-        --accent-amber: #f59e0b;
-        --glass-bg: rgba(255, 255, 255, 0.78);
-        --glass-border: rgba(255, 255, 255, 0.55);
+        --glass-bg: rgba(255, 255, 255, 0.84);
+        --glass-border: rgba(255, 255, 255, 0.68);
         --text-main: #0f172a;
-        --text-muted: #475569;
     }
 
     html, body, [data-testid="stAppViewContainer"] {
         font-family: 'Plus Jakarta Sans', sans-serif;
         background:
-            radial-gradient(circle at 12% 14%, rgba(34, 211, 238, 0.24), transparent 36%),
-            radial-gradient(circle at 88% 18%, rgba(168, 85, 247, 0.24), transparent 38%),
-            radial-gradient(circle at 50% 92%, rgba(244, 63, 94, 0.16), transparent 44%),
+            radial-gradient(circle at 12% 14%, rgba(34, 211, 238, 0.22), transparent 36%),
+            radial-gradient(circle at 88% 18%, rgba(168, 85, 247, 0.22), transparent 38%),
+            radial-gradient(circle at 50% 92%, rgba(244, 63, 94, 0.14), transparent 44%),
             linear-gradient(145deg, #f5f7ff 0%, #eef2ff 48%, #fdf2f8 100%);
         color: var(--text-main);
     }
 
-    /* Ambient floating orbs behind the main workspace */
-    [data-testid="stAppViewContainer"]::before,
-    [data-testid="stAppViewContainer"]::after {
-        content: "";
-        position: fixed;
-        border-radius: 999px;
-        filter: blur(80px);
-        pointer-events: none;
-        z-index: 0;
-        animation: floatOrb 14s ease-in-out infinite alternate;
-    }
-    [data-testid="stAppViewContainer"]::before {
-        width: 340px;
-        height: 340px;
-        top: -80px;
-        right: 8%;
-        background: rgba(99, 102, 241, 0.22);
-    }
-    [data-testid="stAppViewContainer"]::after {
-        width: 300px;
-        height: 300px;
-        bottom: -70px;
-        left: 20%;
-        background: rgba(6, 182, 212, 0.20);
-        animation-delay: -6s;
+    /* Hide any duplicate sub-banners rendered inside embedded pages */
+    .vit-banner-wrap ~ div .vit-banner,
+    .vit-banner-wrap ~ div .vit-score-home,
+    .vit-banner-wrap ~ div [data-testid="stImage"]:first-child {
+        display: none;
     }
 
-    @keyframes floatOrb {
-        0%   { transform: translate(0px, 0px) scale(1); }
-        50%  { transform: translate(-24px, 18px) scale(1.06); }
-        100% { transform: translate(18px, -16px) scale(0.97); }
-    }
-
-    /* Sidebar styling */
+    /* Sidebar styling + high-contrast text overrides */
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #0f172a 0%, #1e1b4b 55%, #311042 100%) !important;
-        border-right: 1px solid rgba(255, 255, 255, 0.12);
+        border-right: 1px solid rgba(255, 255, 255, 0.14);
     }
-    [data-testid="stSidebar"] * {
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] {
+        padding-top: 0.5rem;
+    }
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] h2,
+    [data-testid="stSidebar"] [data-testid="stSidebarNavSectionHeader"],
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"],
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] span,
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] p,
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] svg,
+    [data-testid="stSidebarCollapseButton"] svg {
         color: #f8fafc !important;
+        fill: #f8fafc !important;
+        opacity: 1 !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stSidebarNavSectionHeader"] {
+        color: #cbd5e1 !important;
+        font-size: 0.78rem !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.08em !important;
     }
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] {
         border-radius: 12px;
-        margin: 0.2rem 0.4rem;
+        margin: 0.22rem 0.5rem;
         padding: 0.55rem 0.8rem;
         transition: all 0.22s ease;
     }
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"]:hover {
-        background: rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.14) !important;
         transform: translateX(3px);
     }
-    [data-testid="stSidebar"] [aria-current="page"] {
-        background: linear-gradient(90deg, rgba(34, 211, 238, 0.28), rgba(168, 85, 247, 0.32)) !important;
-        border: 1px solid rgba(255, 255, 255, 0.24);
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"][aria-current="page"] {
+        background: linear-gradient(90deg, rgba(34, 211, 238, 0.30), rgba(168, 85, 247, 0.36)) !important;
+        border: 1px solid rgba(255, 255, 255, 0.28);
         box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
     }
 
-    /* Header / transparent toolbar */
     [data-testid="stHeader"] {
         background: rgba(255, 255, 255, 0.45);
         backdrop-filter: blur(12px);
     }
 
-    /* Hero banner with animated aurora gradient */
-    .vit-score-home {
-        position: relative;
-        overflow: hidden;
-        padding: 1.8rem 2.2rem;
+    /* Single banner image container */
+    .vit-banner-wrap {
         border-radius: 22px;
-        margin-bottom: 1.35rem;
+        overflow: hidden;
+        margin-bottom: 1.25rem;
+        box-shadow: 0 16px 38px rgba(30, 27, 75, 0.22);
+        border: 1px solid rgba(255, 255, 255, 0.32);
+    }
+    .vit-banner-wrap [data-testid="stImage"],
+    .vit-banner-wrap img {
+        width: 100% !important;
+        max-height: 230px;
+        object-fit: cover;
+        display: block;
+        border-radius: 22px;
+    }
+
+    /* Fallback single CSS banner if assets/vit_score_banner.png is not present */
+    .vit-score-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.5rem;
+        padding: 1.45rem 2rem;
+        border-radius: 22px;
+        margin-bottom: 1.25rem;
         color: #ffffff;
-        text-align: center;
         background: linear-gradient(125deg, #0f172a 0%, #1d4ed8 32%, #7c3aed 66%, #db2777 100%);
-        background-size: 220% 220%;
-        animation: auroraShift 12s ease infinite;
         box-shadow: 0 16px 38px rgba(30, 27, 75, 0.22);
         border: 1px solid rgba(255, 255, 255, 0.28);
     }
-    .vit-score-home::before {
-        content: "";
-        position: absolute;
-        inset: -40%;
-        background: radial-gradient(circle, rgba(255, 255, 255, 0.22) 0%, transparent 60%);
-        transform: translate(-25%, -25%);
-        pointer-events: none;
-    }
-    @keyframes auroraShift {
-        0%   { background-position: 0% 50%; }
-        50%  { background-position: 100% 50%; }
-        100% { background-position: 0% 50%; }
-    }
-    .vit-badge {
-        display: inline-block;
-        font-size: 0.72rem;
-        font-weight: 700;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        padding: 0.28rem 0.75rem;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.18);
-        border: 1px solid rgba(255, 255, 255, 0.32);
-        margin-bottom: 0.65rem;
-        backdrop-filter: blur(6px);
-    }
-    .vit-score-home h1 {
+    .vit-score-banner h1 {
         color: #ffffff !important;
-        font-size: 2.35rem;
+        font-size: 1.85rem;
         font-weight: 800;
-        letter-spacing: -0.02em;
         margin: 0;
-        text-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
     }
-    .vit-score-home p {
+    .vit-banner-sub {
         color: #f1f5f9 !important;
-        font-size: 1rem;
-        margin: 0.45rem 0 0 0;
-        opacity: 0.96;
+        font-size: 0.92rem;
+        margin: 0.25rem 0 0 0;
+    }
+    .vit-banner-meta {
+        flex-shrink: 0;
+        text-align: right;
+        font-size: 0.82rem;
+        padding: 0.65rem 1rem;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.45);
+        border: 1px solid rgba(255, 255, 255, 0.24);
     }
 
-    /* Glassy cards, buttons, and inputs on subpages */
+    /* Glassy cards and buttons */
     [data-testid="stMetric"], .stExpander, div[data-testid="stForm"] {
         background: var(--glass-bg) !important;
         backdrop-filter: blur(14px);
@@ -167,7 +149,6 @@ st.markdown(
         border-radius: 16px !important;
         box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
     }
-
     .stButton > button, .stFormSubmitButton > button {
         border-radius: 12px !important;
         border: 0 !important;
@@ -175,21 +156,34 @@ st.markdown(
         color: #ffffff !important;
         background: linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #ec4899 100%) !important;
         box-shadow: 0 8px 20px rgba(124, 58, 237, 0.25);
-        transition: transform 0.18s ease, box-shadow 0.18s ease;
-    }
-    .stButton > button:hover, .stFormSubmitButton > button:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 12px 26px rgba(236, 72, 153, 0.32);
     }
     </style>
-    <div class="vit-score-home">
-      <div class="vit-badge">Ambient Academic Suite</div>
-      <h1>VIT SCORE</h1>
-      <p>Integrated Student Project Submission &amp; Project Evaluation Portal</p>
-    </div>
     """,
     unsafe_allow_html=True,
 )
+
+st.markdown('<div class="vit-banner-wrap">', unsafe_allow_html=True)
+if BANNER_PATH.exists():
+    st.image(str(BANNER_PATH), use_container_width=True)
+else:
+    st.markdown(
+        """
+        <div class="vit-score-banner">
+          <div>
+            <h1>VIT SCORE</h1>
+            <p class="vit-banner-sub">
+              Vellore Institute of Technology &bull; School of Computer Science and Engineering &amp; Information Systems
+            </p>
+          </div>
+          <div class="vit-banner-meta">
+            <div><strong>Active Review:</strong> Review-1 &bull; Guide: Open</div>
+            <div>4-Mark Multi-Review Evaluation System</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+st.markdown("</div>", unsafe_allow_html=True)
 
 student_page = st.Page(
     "student_submission_portal.py",
