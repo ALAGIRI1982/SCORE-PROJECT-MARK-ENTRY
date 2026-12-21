@@ -1,8 +1,9 @@
-"""VIT SCORE unified Streamlit portal with the latest banner and high-contrast sidebar.
+"""VIT SCORE unified Streamlit portal with high-contrast ambient GUI,
+single clean banner (with real logo embedding), and readable sidebar.
 
 Run with: streamlit run app.py
-The two application modules remain separate pages and retain separate data stores.
 """
+import base64
 from pathlib import Path
 import streamlit as st
 
@@ -13,20 +14,42 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-BANNER_PATH = Path("assets/vit_score_banner.png")
+
+def _load_logo_data_uri() -> str:
+    """Return a data URI for the VIT logo if present in assets/ or cwd."""
+    candidates = [
+        Path("assets/logo_2.jpg"),
+        Path("assets/logo.jpg"),
+        Path("logo_2.jpg"),
+        Path("logo.jpg"),
+    ]
+    for path in candidates:
+        if path.exists():
+            encoded = base64.b64encode(path.read_bytes()).decode("utf-8")
+            return f"data:image/jpeg;base64,{encoded}"
+    return ""
+
+
+logo_uri = _load_logo_data_uri()
+logo_html = (
+    f'<img src="{logo_uri}" alt="VIT Logo" class="vit-logo-img" />'
+    if logo_uri
+    else '<div class="vit-logo-fallback">VIT</div>'
+)
 
 st.markdown(
-    """
+    f"""
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
-    :root {
-        --glass-bg: rgba(255, 255, 255, 0.84);
-        --glass-border: rgba(255, 255, 255, 0.68);
+    :root {{
+        --glass-bg: rgba(255, 255, 255, 0.88);
+        --glass-border: rgba(255, 255, 255, 0.75);
         --text-main: #0f172a;
-    }
+    }}
 
-    html, body, [data-testid="stAppViewContainer"] {
+    /* Main workspace ambient mesh */
+    html, body, [data-testid="stAppViewContainer"] {{
         font-family: 'Plus Jakarta Sans', sans-serif;
         background:
             radial-gradient(circle at 12% 14%, rgba(34, 211, 238, 0.22), transparent 36%),
@@ -34,160 +57,191 @@ st.markdown(
             radial-gradient(circle at 50% 92%, rgba(244, 63, 94, 0.14), transparent 44%),
             linear-gradient(145deg, #f5f7ff 0%, #eef2ff 48%, #fdf2f8 100%);
         color: var(--text-main);
-    }
+    }}
 
-    /* Sidebar styling + high-contrast text overrides */
-    [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #0f172a 0%, #1e1b4b 55%, #311042 100%) !important;
-        border-right: 1px solid rgba(255, 255, 255, 0.14);
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarNav"] {
-        padding-top: 0.5rem;
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarNav"] h2,
+    [data-testid="stHeader"] {{
+        background: rgba(255, 255, 255, 0.65);
+        backdrop-filter: blur(12px);
+    }}
+
+    /* High-contrast sidebar */
+    [data-testid="stSidebar"] {{
+        background: linear-gradient(180deg, #0b1126 0%, #1b1749 55%, #2d0f3e 100%) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.16);
+    }}
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] {{
+        padding-top: 0.6rem;
+    }}
     [data-testid="stSidebar"] [data-testid="stSidebarNavSectionHeader"],
+    [data-testid="stSidebar"] [data-testid="stSidebarNav"] h2 {{
+        color: #e2e8f0 !important;
+        font-size: 0.78rem !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.09em !important;
+        opacity: 1 !important;
+    }}
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"],
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] span,
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] p,
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] svg,
-    [data-testid="stSidebarCollapseButton"] svg {
-        color: #f8fafc !important;
-        fill: #f8fafc !important;
+    [data-testid="stSidebarCollapseButton"] svg {{
+        color: #ffffff !important;
+        fill: #ffffff !important;
         opacity: 1 !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarNavSectionHeader"] {
-        color: #cbd5e1 !important;
-        font-size: 0.78rem !important;
-        font-weight: 700 !important;
-        letter-spacing: 0.08em !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] {
+    }}
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] {{
         border-radius: 12px;
-        margin: 0.22rem 0.5rem;
-        padding: 0.55rem 0.8rem;
-        transition: all 0.22s ease;
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"]:hover {
-        background: rgba(255, 255, 255, 0.14) !important;
+        margin: 0.25rem 0.55rem;
+        padding: 0.58rem 0.85rem;
+        transition: all 0.2s ease;
+    }}
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"]:hover {{
+        background: rgba(255, 255, 255, 0.16) !important;
         transform: translateX(3px);
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"][aria-current="page"] {
-        background: linear-gradient(90deg, rgba(34, 211, 238, 0.30), rgba(168, 85, 247, 0.36)) !important;
-        border: 1px solid rgba(255, 255, 255, 0.28);
-        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
-    }
-
-    [data-testid="stHeader"] {
-        background: rgba(255, 255, 255, 0.45);
-        backdrop-filter: blur(12px);
-    }
-
-    /* Single banner image container */
-    .vit-banner-wrap {
-        border-radius: 22px;
-        overflow: hidden;
-        margin-bottom: 1.25rem;
-        box-shadow: 0 16px 38px rgba(30, 27, 75, 0.22);
+    }}
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"][aria-current="page"] {{
+        background: linear-gradient(90deg, rgba(34, 211, 238, 0.34), rgba(168, 85, 247, 0.42)) !important;
         border: 1px solid rgba(255, 255, 255, 0.32);
-    }
-    .vit-banner-wrap [data-testid="stImage"],
-    .vit-banner-wrap img {
-        width: 100% !important;
-        max-height: 230px;
-        object-fit: cover;
-        display: block;
-        border-radius: 22px;
-    }
+        box-shadow: 0 6px 18px rgba(9, 13, 30, 0.45);
+    }}
 
-    /* Fallback single CSS banner with explicit white contrast */
-    .vit-score-banner {
+    /* Single high-contrast aurora banner */
+    .vit-banner {{
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 1.5rem;
-        padding: 1.5rem 2rem;
+        gap: 1.25rem;
+        padding: 1.2rem 1.6rem;
         border-radius: 22px;
-        margin-bottom: 1.25rem;
-        color: #ffffff !important;
-        background: linear-gradient(125deg, #0b132b 0%, #1d4ed8 35%, #7c3aed 68%, #db2777 100%);
-        box-shadow: 0 16px 38px rgba(30, 27, 75, 0.22);
-        border: 1px solid rgba(255, 255, 255, 0.32);
-    }
-    .vit-score-banner,
-    .vit-score-banner h1,
-    .vit-score-banner p,
-    .vit-score-banner div,
-    .vit-score-banner strong {
-        color: #ffffff !important;
-    }
-    .vit-score-banner h1 {
-        font-size: 2rem;
-        font-weight: 800;
-        margin: 0;
-        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
-    }
-    .vit-banner-sub {
-        font-size: 0.94rem;
-        margin: 0.3rem 0 0 0;
-        color: #f1f5f9 !important;
-    }
-    .vit-banner-meta {
+        margin-bottom: 1.2rem;
+        background: linear-gradient(125deg, #090f24 0%, #1d4ed8 38%, #7c3aed 72%, #be185d 100%);
+        background-size: 200% 200%;
+        animation: auroraFlow 14s ease infinite;
+        box-shadow: 0 16px 36px rgba(15, 23, 42, 0.22);
+        border: 1px solid rgba(255, 255, 255, 0.3);
+    }}
+    @keyframes auroraFlow {{
+        0%   {{ background-position: 0% 50%; }}
+        50%  {{ background-position: 100% 50%; }}
+        100% {{ background-position: 0% 50%; }}
+    }}
+    .vit-banner-left {{
+        display: flex;
+        align-items: center;
+        gap: 1.1rem;
+        min-width: 0;
+    }}
+    .vit-logo-img {{
+        height: 74px;
+        max-width: 220px;
+        object-fit: contain;
+        background: #ffffff;
+        border-radius: 16px;
+        padding: 8px 12px;
         flex-shrink: 0;
-        text-align: right;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    }}
+    .vit-logo-fallback {{
+        width: 74px;
+        height: 74px;
+        border-radius: 16px;
+        background: #ffffff;
+        color: #0f172a;
+        font-weight: 800;
+        font-size: 1.35rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }}
+    .vit-kicker {{
+        display: inline-block;
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #67e8f9 !important;
+        background: rgba(9, 13, 30, 0.65);
+        border: 1px solid rgba(103, 232, 249, 0.4);
+        padding: 0.18rem 0.65rem;
+        border-radius: 999px;
+        margin-bottom: 0.3rem;
+    }}
+    .vit-title {{
+        margin: 0;
+        font-size: 1.9rem;
+        font-weight: 800;
+        line-height: 1.12;
+        color: #ffffff !important;
+        letter-spacing: -0.02em;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }}
+    .vit-sub {{
+        margin: 0.28rem 0 0 0;
+        font-size: 0.92rem;
+        font-weight: 500;
+        color: #f1f5f9 !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }}
+    .vit-status-pill {{
+        flex-shrink: 0;
+        white-space: nowrap;
         font-size: 0.84rem;
-        line-height: 1.45;
-        padding: 0.7rem 1.05rem;
-        border-radius: 14px;
-        background: rgba(9, 13, 30, 0.72);
-        border: 1px solid rgba(255, 255, 255, 0.28);
-    }
-    .vit-banner-meta strong {
+        font-weight: 600;
+        color: #ffffff !important;
+        background: rgba(9, 13, 30, 0.82);
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        padding: 0.65rem 1.05rem;
+        border-radius: 999px;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+    }}
+    .vit-status-pill .gold {{
         color: #fde047 !important;
-    }
+        font-weight: 700;
+    }}
 
-    /* Glassy cards and buttons */
-    [data-testid="stMetric"], .stExpander, div[data-testid="stForm"] {
+    /* Glassy cards & buttons */
+    [data-testid="stMetric"], .stExpander, div[data-testid="stForm"] {{
         background: var(--glass-bg) !important;
         backdrop-filter: blur(14px);
         border: 1px solid var(--glass-border) !important;
         border-radius: 16px !important;
         box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-    }
-    .stButton > button, .stFormSubmitButton > button {
+    }}
+    .stButton > button, .stFormSubmitButton > button {{
         border-radius: 12px !important;
         border: 0 !important;
         font-weight: 600 !important;
         color: #ffffff !important;
-        background: linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #ec4899 100%) !important;
+        background: linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #db2777 100%) !important;
         box-shadow: 0 8px 20px rgba(124, 58, 237, 0.25);
-    }
+    }}
+
+    @media (max-width: 960px) {{
+        .vit-banner {{ flex-direction: column; align-items: flex-start; }}
+        .vit-sub {{ white-space: normal; }}
+        .vit-status-pill {{ white-space: normal; border-radius: 14px; }}
+    }}
     </style>
+
+    <div class="vit-banner">
+      <div class="vit-banner-left">
+        {logo_html}
+        <div>
+          <div class="vit-kicker">Ambient Academic Suite</div>
+          <h1 class="vit-title">VIT SCORE</h1>
+          <p class="vit-sub">School of Computer Science &amp; Engineering &amp; Information Systems &bull; Project Portal</p>
+        </div>
+      </div>
+      <div class="vit-status-pill">
+        Active Review: <span class="gold">Review-1</span> &bull; Guide: <span class="gold">Open</span>
+      </div>
+    </div>
     """,
     unsafe_allow_html=True,
 )
-
-st.markdown('<div class="vit-banner-wrap">', unsafe_allow_html=True)
-if BANNER_PATH.exists():
-    st.image(str(BANNER_PATH), use_container_width=True)
-else:
-    st.markdown(
-        """
-        <div class="vit-score-banner">
-          <div>
-            <h1>VIT SCORE</h1>
-            <p class="vit-banner-sub">
-              School of Computer Science &amp; Engineering &amp; Information Systems &bull; Project Portal
-            </p>
-          </div>
-          <div class="vit-banner-meta">
-            <div><strong>Active Review:</strong> Review-1 &bull; Guide: Open</div>
-            <div>4-Mark Multi-Review Evaluation System</div>
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-st.markdown("</div>", unsafe_allow_html=True)
 
 student_page = st.Page(
     "student_submission_portal.py",
