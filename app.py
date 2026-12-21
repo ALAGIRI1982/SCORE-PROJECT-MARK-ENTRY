@@ -1,7 +1,7 @@
-"""VIT SCORE unified Streamlit portal with high-contrast ambient GUI,
-single clean banner (with real logo embedding), and readable sidebar.
+"""VIT SCORE unified Streamlit portal — single banner, high contrast, real logo.
 
 Run with: streamlit run app.py
+The two application modules remain separate pages and retain separate data stores.
 """
 import base64
 from pathlib import Path
@@ -16,16 +16,15 @@ st.set_page_config(
 
 
 def _load_logo_data_uri() -> str:
-    """Return a data URI for the VIT logo if present in assets/ or cwd."""
-    candidates = [
+    """Load the official VIT logo from assets/ or cwd as a data URI."""
+    for candidate in (
         Path("assets/logo_2.jpg"),
         Path("assets/logo.jpg"),
         Path("logo_2.jpg"),
         Path("logo.jpg"),
-    ]
-    for path in candidates:
-        if path.exists():
-            encoded = base64.b64encode(path.read_bytes()).decode("utf-8")
+    ):
+        if candidate.exists():
+            encoded = base64.b64encode(candidate.read_bytes()).decode("utf-8")
             return f"data:image/jpeg;base64,{encoded}"
     return ""
 
@@ -48,7 +47,7 @@ st.markdown(
         --text-main: #0f172a;
     }}
 
-    /* Main workspace ambient mesh */
+    /* Workspace ambient mesh */
     html, body, [data-testid="stAppViewContainer"] {{
         font-family: 'Plus Jakarta Sans', sans-serif;
         background:
@@ -64,13 +63,10 @@ st.markdown(
         backdrop-filter: blur(12px);
     }}
 
-    /* High-contrast sidebar */
+    /* High-contrast sidebar (navigation links, headers, and radios) */
     [data-testid="stSidebar"] {{
         background: linear-gradient(180deg, #0b1126 0%, #1b1749 55%, #2d0f3e 100%) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.16);
-    }}
-    [data-testid="stSidebar"] [data-testid="stSidebarNav"] {{
-        padding-top: 0.6rem;
     }}
     [data-testid="stSidebar"] [data-testid="stSidebarNavSectionHeader"],
     [data-testid="stSidebar"] [data-testid="stSidebarNav"] h2 {{
@@ -84,6 +80,10 @@ st.markdown(
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] span,
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] p,
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] svg,
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] *,
+    [data-testid="stSidebar"] [data-testid="stRadio"] label,
+    [data-testid="stSidebar"] [data-testid="stRadio"] label *,
     [data-testid="stSidebarCollapseButton"] svg {{
         color: #ffffff !important;
         fill: #ffffff !important;
@@ -113,7 +113,7 @@ st.markdown(
         gap: 1.25rem;
         padding: 1.2rem 1.6rem;
         border-radius: 22px;
-        margin-bottom: 1.2rem;
+        margin-bottom: 1.15rem;
         background: linear-gradient(125deg, #090f24 0%, #1d4ed8 38%, #7c3aed 72%, #be185d 100%);
         background-size: 200% 200%;
         animation: auroraFlow 14s ease infinite;
@@ -125,6 +125,12 @@ st.markdown(
         50%  {{ background-position: 100% 50%; }}
         100% {{ background-position: 0% 50%; }}
     }}
+    .vit-banner,
+    .vit-banner h1,
+    .vit-banner p,
+    .vit-banner div {{
+        color: #ffffff !important;
+    }}
     .vit-banner-left {{
         display: flex;
         align-items: center;
@@ -132,7 +138,7 @@ st.markdown(
         min-width: 0;
     }}
     .vit-logo-img {{
-        height: 74px;
+        height: 72px;
         max-width: 220px;
         object-fit: contain;
         background: #ffffff;
@@ -142,11 +148,11 @@ st.markdown(
         box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
     }}
     .vit-logo-fallback {{
-        width: 74px;
-        height: 74px;
+        width: 72px;
+        height: 72px;
         border-radius: 16px;
         background: #ffffff;
-        color: #0f172a;
+        color: #0f172a !important;
         font-weight: 800;
         font-size: 1.35rem;
         display: flex;
@@ -161,8 +167,8 @@ st.markdown(
         letter-spacing: 0.1em;
         text-transform: uppercase;
         color: #67e8f9 !important;
-        background: rgba(9, 13, 30, 0.65);
-        border: 1px solid rgba(103, 232, 249, 0.4);
+        background: rgba(9, 13, 30, 0.72);
+        border: 1px solid rgba(103, 232, 249, 0.45);
         padding: 0.18rem 0.65rem;
         border-radius: 999px;
         margin-bottom: 0.3rem;
@@ -172,9 +178,8 @@ st.markdown(
         font-size: 1.9rem;
         font-weight: 800;
         line-height: 1.12;
-        color: #ffffff !important;
         letter-spacing: -0.02em;
-        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
     }}
     .vit-sub {{
         margin: 0.28rem 0 0 0;
@@ -190,75 +195,5 @@ st.markdown(
         white-space: nowrap;
         font-size: 0.84rem;
         font-weight: 600;
-        color: #ffffff !important;
-        background: rgba(9, 13, 30, 0.82);
-        border: 1px solid rgba(255, 255, 255, 0.3);
-        padding: 0.65rem 1.05rem;
-        border-radius: 999px;
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
-    }}
-    .vit-status-pill .gold {{
-        color: #fde047 !important;
-        font-weight: 700;
-    }}
-
-    /* Glassy cards & buttons */
-    [data-testid="stMetric"], .stExpander, div[data-testid="stForm"] {{
-        background: var(--glass-bg) !important;
-        backdrop-filter: blur(14px);
-        border: 1px solid var(--glass-border) !important;
-        border-radius: 16px !important;
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-    }}
-    .stButton > button, .stFormSubmitButton > button {{
-        border-radius: 12px !important;
-        border: 0 !important;
-        font-weight: 600 !important;
-        color: #ffffff !important;
-        background: linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #db2777 100%) !important;
-        box-shadow: 0 8px 20px rgba(124, 58, 237, 0.25);
-    }}
-
-    @media (max-width: 960px) {{
-        .vit-banner {{ flex-direction: column; align-items: flex-start; }}
-        .vit-sub {{ white-space: normal; }}
-        .vit-status-pill {{ white-space: normal; border-radius: 14px; }}
-    }}
-    </style>
-
-    <div class="vit-banner">
-      <div class="vit-banner-left">
-        {logo_html}
-        <div>
-          <div class="vit-kicker">Ambient Academic Suite</div>
-          <h1 class="vit-title">VIT SCORE</h1>
-          <p class="vit-sub">School of Computer Science &amp; Engineering &amp; Information Systems &bull; Project Portal</p>
-        </div>
-      </div>
-      <div class="vit-status-pill">
-        Active Review: <span class="gold">Review-1</span> &bull; Guide: <span class="gold">Open</span>
-      </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-student_page = st.Page(
-    "student_submission_portal.py",
-    title="Student Project Submission",
-    icon="🎓",
-    default=True,
-)
-evaluation_page = st.Page(
-    "mark_report.py",
-    title="Project Evaluation",
-    icon="📝",
-)
-
-page = st.navigation(
-    {
-        "VIT SCORE PORTALS": [student_page, evaluation_page],
-    },
-    position="sidebar",
-)
-page.run()
+        background: rgba(9, 13, 30, 0.85);
+        border: 
