@@ -2,19 +2,22 @@
 
 Full drop-in database layer for PostgreSQL / Supabase (SQLAlchemy + psycopg2),
 supporting:
-- DB-first review runs & SHA-256 PDF hash binding
-- Staging intake & validation (blocks LEFT/WITHDRAWN like 25BCA0005 unless overridden)
-- Guides, panels, and students roster queries + scoped upserts
+- Admin master upload for guides & students (source of truth)
+- Student portal self-service submission validated against master roster & guides
+- Strict staging approval before committing to students
+- Excel (.xlsx) export for Review/FAT Scheduler
+- SHA-256 PDF hash binding & run lock
 - OTP-authenticated panel/guide mark upserts, locks, audit logging, and consolidated views
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import os
 import re
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from typing import Any, Iterable
 
 import pandas as pd
@@ -76,6 +79,7 @@ def ensure_schema() -> None:
         review_cycle TEXT NOT NULL,
         source_pdf_hash TEXT,
         pdf_filename TEXT,
+        excel_snapshot_hash TEXT,
         status TEXT NOT NULL DEFAULT 'DRAFT',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         locked_at TIMESTAMPTZ
@@ -86,6 +90,14 @@ def ensure_schema() -> None:
         guide_name TEXT NOT NULL,
         guide_email TEXT,
         is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS master_students (
+        reg_no TEXT PRIMARY KEY,
+        student_name TEXT NOT NULL,
+        programme TEXT NOT NULL,
+        enrollment_status TEXT NOT NULL DEFAULT 'ACTIVE',
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
@@ -130,7 +142,7 @@ def ensure_schema() -> None:
         guide_name TEXT,
         guide_email TEXT,
         enrollment_status TEXT NOT NULL DEFAULT 'ACTIVE',
-        validation_status TEXT NOT NULL DEFAULT 'PENDING',
+        validation_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
         validation_notes TEXT,
         reviewed_by TEXT,
         reviewed_at TIMESTAMPTZ,
@@ -191,8 +203,6 @@ def log_audit(
     run_id: str | None = None,
     details: dict[str, Any] | None = None,
 ) -> None:
-    import json
-
     with db_transaction() as conn:
         conn.execute(
             text(
@@ -264,33 +274,40 @@ def bind_run_pdf_hash(run_id: str, pdf_bytes: bytes, filename: str, actor: str =
             ),
             {"run_id": run_id, "digest": digest, "filename": filename},
         )
-    log_audit(
-        actor=actor,
-        action="BIND_PDF_HASH",
-        target_id=filename,
-        run_id=run_id,
-        details={"sha256": digest},
-    )
+    log_audit(actor=actor, action="BIND_PDF_HASH", target_id=filename, run_id=run_id, details={"sha256": digest})
     return digest
 
 
-def get_run_pdf_hash(run_id: str) -> str | None:
-    with get_engine().connect() as conn:
-        row = conn.execute(
-            text("SELECT source_pdf_hash FROM review_runs WHERE run_id = :run_id"),
+def bind_run_excel_hash(run_id: str, excel_bytes: bytes, actor: str = "admin") -> str:
+    digest = sha256_bytes(excel_bytes)
+    with db_transaction() as conn:
+        conn.execute(
+            text(
+                """
+                UPDATE review_runs
+                SET excel_snapshot_hash = :digest
+                WHERE run_id = :run_id
+                """
+            ),
+            {"run_id": run_id, "digest": digest},
+        )
+    log_audit(actor=actor, action="BIND_EXCEL_HASH", target_id=run_id, run_id=run_id, details={"sha256": digest})
+    return digest
+
+
+def lock_review_run(run_id: str, actor: str = "admin") -> None:
+    with db_transaction() as conn:
+        conn.execute(
+            text(
+                """
+                UPDATE review_runs
+                SET status = 'LOCKED', locked_at = NOW()
+                WHERE run_id = :run_id
+                """
+            ),
             {"run_id": run_id},
-        ).fetchone()
-    return str(row[0]) if row and row[0] else None
-
-
-def verify_pdf_hash(run_id: str, pdf_bytes: bytes) -> tuple[bool, str]:
-    expected = get_run_pdf_hash(run_id)
-    actual = sha256_bytes(pdf_bytes)
-    if not expected:
-        return False, f"No bound PDF hash for run {run_id} (actual={actual[:12]}...)."
-    if actual != expected.strip().lower():
-        return False, "Uploaded PDF does not match the scheduler-generated PDF bound to this run."
-    return True, "PDF SHA-256 verified."
+        )
+    log_audit(actor=actor, action="LOCK_RUN", target_id=run_id, run_id=run_id)
 
 
 def upsert_guides_df(df: pd.DataFrame, actor: str = "admin") -> int:
@@ -326,61 +343,101 @@ def upsert_guides_df(df: pd.DataFrame, actor: str = "admin") -> int:
     return len(rows)
 
 
-def read_guides() -> pd.DataFrame:
-    with get_engine().connect() as conn:
-        return pd.read_sql(text("SELECT * FROM guides ORDER BY guide_erp"), conn)
-
-
-def stage_student_submissions(run_id: str, df: pd.DataFrame, submitted_by_reg_no: str | None = None) -> pd.DataFrame:
+def upsert_master_students_df(df: pd.DataFrame, actor: str = "admin") -> int:
     if df is None or df.empty:
-        return pd.DataFrame()
-    with get_engine().connect() as conn:
-        guide_rows = conn.execute(text("SELECT guide_erp FROM guides WHERE is_active = TRUE")).fetchall()
-    known_guides = {norm_erp(r[0]) for r in guide_rows}
-
-    records = []
+        return 0
+    rows = []
     for _, r in df.iterrows():
         reg = norm_reg_no(r.get("Reg_No", r.get("reg_no", "")))
         name = str(r.get("Student_Name", r.get("student_name", "")) or "").strip()
         prog = str(r.get("Programme", r.get("programme", "")) or "").strip().upper()
-        proj_type = str(r.get("Project_Type", r.get("project_type", "")) or "").strip()
-        proj_title = str(r.get("Project_Title", r.get("project_title", "")) or "").strip()
-        panel_no = str(r.get("Panel_No", r.get("panel_no", "")) or "").strip()
-        erp = norm_erp(r.get("Guide_ERP", r.get("guide_erp", "")))
-        guide_name = str(r.get("Guide_Name", r.get("guide_name", "")) or "").strip()
-        guide_email = str(r.get("Guide_Email", r.get("guide_email", "")) or "").strip().lower() or None
         status = str(r.get("Enrollment_Status", r.get("enrollment_status", "ACTIVE")) or "ACTIVE").strip().upper()
-
-        if not REG_NO_PATTERN.match(reg):
-            v_status, notes = "REJECTED", "Invalid Reg_No format"
-        elif prog not in ALLOWED_PROGRAMMES:
-            v_status, notes = "CONFLICT", f"Unsupported programme: {prog}"
-        elif status in BLOCKED_STATUSES:
-            v_status, notes = "INELIGIBLE_LEFT", f"Status {status}; requires admin override"
-        elif erp not in known_guides:
-            v_status, notes = "CONFLICT", f"Guide ERP {erp} not in active guides table"
-        else:
-            v_status, notes = "PENDING", "Ready for admin approval"
-
-        records.append(
-            {
-                "run_id": run_id,
-                "submitted_by_reg_no": norm_reg_no(submitted_by_reg_no) or None,
-                "reg_no": reg,
-                "student_name": name,
-                "programme": prog,
-                "project_type": proj_type,
-                "project_title": proj_title,
-                "panel_no": panel_no,
-                "guide_erp": erp,
-                "guide_name": guide_name,
-                "guide_email": guide_email,
-                "enrollment_status": status,
-                "validation_status": v_status,
-                "validation_notes": notes,
-            }
+        if not REG_NO_PATTERN.match(reg) or not name:
+            continue
+        rows.append({"reg_no": reg, "student_name": name, "programme": prog or "BCA", "enrollment_status": status})
+    if not rows:
+        return 0
+    with db_transaction() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO master_students (reg_no, student_name, programme, enrollment_status, updated_at)
+                VALUES (:reg_no, :student_name, :programme, :enrollment_status, NOW())
+                ON CONFLICT (reg_no) DO UPDATE
+                SET student_name = EXCLUDED.student_name,
+                    programme = EXCLUDED.programme,
+                    enrollment_status = EXCLUDED.enrollment_status,
+                    updated_at = NOW()
+                """
+            ),
+            rows,
         )
+    log_audit(actor=actor, action="UPSERT_MASTER_STUDENTS", target_id=f"{len(rows)}_students")
+    return len(rows)
 
+
+def lookup_master_student(reg_no: str) -> dict[str, Any] | None:
+    reg = norm_reg_no(reg_no)
+    with get_engine().connect() as conn:
+        row = conn.execute(
+            text("SELECT * FROM master_students WHERE reg_no = :reg"),
+            {"reg": reg},
+        ).mappings().first()
+    return dict(row) if row else None
+
+
+def submit_student_intake(
+    run_id: str,
+    *,
+    reg_no: str,
+    project_type: str,
+    project_title: str,
+    guide_erp: str,
+    submitted_by_reg_no: str | None = None,
+) -> dict[str, Any]:
+    reg = norm_reg_no(reg_no)
+    erp = norm_erp(guide_erp)
+    master = lookup_master_student(reg)
+
+    with get_engine().connect() as conn:
+        guide_row = conn.execute(
+            text("SELECT guide_erp, guide_name, guide_email, is_active FROM guides WHERE guide_erp = :erp"),
+            {"erp": erp},
+        ).mappings().first()
+
+    if not REG_NO_PATTERN.match(reg):
+        v_status, notes = "REJECTED", "Invalid Reg_No format"
+        name, prog, status = "", "", "UNKNOWN"
+    elif not master:
+        v_status, notes = "CONFLICT", "Reg_No not found in Admin master_students file"
+        name, prog, status = "", "", "UNKNOWN"
+    else:
+        name = master["student_name"]
+        prog = master["programme"]
+        status = str(master["enrollment_status"] or "ACTIVE").upper()
+        if status in BLOCKED_STATUSES:
+            v_status, notes = "INELIGIBLE_LEFT", f"Master status is {status}; requires Admin override"
+        elif not guide_row or not guide_row["is_active"]:
+            v_status, notes = "CONFLICT", f"Guide ERP {erp} not found or inactive in guides master"
+        else:
+            v_status, notes = "PENDING_APPROVAL", "Matched master student & guide; awaiting Admin approval"
+
+    record = {
+        "run_id": run_id,
+        "submitted_by_reg_no": norm_reg_no(submitted_by_reg_no) or reg,
+        "reg_no": reg,
+        "student_name": name,
+        "programme": prog,
+        "project_type": (project_type or "CAPSTONE").strip(),
+        "project_title": (project_title or "").strip(),
+        "panel_no": "",
+        "guide_erp": erp,
+        "guide_name": guide_row["guide_name"] if guide_row else "",
+        "guide_email": guide_row["guide_email"] if guide_row else None,
+        "enrollment_status": status,
+        "validation_status": v_status,
+        "validation_notes": notes,
+    }
     with db_transaction() as conn:
         conn.execute(
             text(
@@ -397,10 +454,29 @@ def stage_student_submissions(run_id: str, df: pd.DataFrame, submitted_by_reg_no
                 )
                 """
             ),
-            records,
+            record,
         )
-    log_audit(actor=submitted_by_reg_no or "student_portal", action="STAGE_INTAKE", run_id=run_id, details={"count": len(records)})
-    return pd.DataFrame(records)
+    log_audit(actor=record["submitted_by_reg_no"], action="STUDENT_INTAKE", target_id=reg, run_id=run_id, details={"status": v_status})
+    return record
+
+
+def set_staging_approval(staging_ids: Iterable[int], status: str, actor: str = "admin") -> int:
+    ids = [int(i) for i in staging_ids]
+    if not ids:
+        return 0
+    with db_transaction() as conn:
+        res = conn.execute(
+            text(
+                """
+                UPDATE student_intake_staging
+                SET validation_status = :status, reviewed_by = :actor, reviewed_at = NOW()
+                WHERE id = ANY(:ids)
+                """
+            ),
+            {"status": status, "actor": actor, "ids": ids},
+        )
+    log_audit(actor=actor, action="STAGING_REVIEW", run_id=None, details={"ids": ids, "status": status})
+    return int(res.rowcount or 0)
 
 
 def commit_approved_staging_to_students(
@@ -417,7 +493,7 @@ def commit_approved_staging_to_students(
                 SELECT * FROM student_intake_staging
                 WHERE run_id = :run_id
                   AND (
-                    validation_status IN ('PENDING', 'APPROVED')
+                    validation_status = 'APPROVED'
                     OR (validation_status = 'INELIGIBLE_LEFT' AND reg_no = ANY(:overrides))
                   )
                 ORDER BY id DESC
@@ -452,7 +528,6 @@ def commit_approved_staging_to_students(
                         programme = EXCLUDED.programme,
                         project_type = EXCLUDED.project_type,
                         project_title = EXCLUDED.project_title,
-                        panel_no = EXCLUDED.panel_no,
                         guide_erp = EXCLUDED.guide_erp,
                         guide_name = EXCLUDED.guide_name,
                         enrollment_status = EXCLUDED.enrollment_status,
@@ -480,7 +555,7 @@ def commit_approved_staging_to_students(
                 text(
                     """
                     UPDATE student_intake_staging
-                    SET validation_status = 'APPROVED', reviewed_by = :actor, reviewed_at = NOW()
+                    SET validation_status = 'COMMITTED', reviewed_by = :actor, reviewed_at = NOW()
                     WHERE id = :id
                     """
                 ),
@@ -550,22 +625,12 @@ def read_scheduler_eligible_students(run_id: str) -> pd.DataFrame:
         )
 
 
-def read_students(run_id: str) -> pd.DataFrame:
-    with get_engine().connect() as conn:
-        return pd.read_sql(
-            text("SELECT * FROM students WHERE run_id = :run_id ORDER BY panel_no, reg_no"),
-            conn,
-            params={"run_id": run_id},
-        )
-
-
-def read_panels(run_id: str) -> pd.DataFrame:
-    with get_engine().connect() as conn:
-        return pd.read_sql(
-            text("SELECT * FROM panels WHERE run_id = :run_id ORDER BY panel_no"),
-            conn,
-            params={"run_id": run_id},
-        )
+def build_verified_excel_bytes(run_id: str) -> bytes:
+    df = read_scheduler_eligible_students(run_id)
+    out = io.BytesIO()
+    with pd.ExcelWriter(out, engine="openpyxl") as writer:
+        df.to_excel(writer, sheet_name="Verified_Students", index=False)
+    return out.getvalue()
 
 
 def read_staging(run_id: str) -> pd.DataFrame:
@@ -671,6 +736,7 @@ def read_consolidated_summary(run_id: str) -> pd.DataFrame:
                     s.reg_no,
                     s.student_name,
                     s.programme,
+                    s.project_title,
                     s.enrollment_status,
                     s.eligibility_override,
                     s.guide_erp,
