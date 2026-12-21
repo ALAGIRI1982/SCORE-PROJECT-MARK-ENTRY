@@ -1166,31 +1166,6 @@ def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
     _send_smtp_message(msg)
 
 
-def send_guide_remarks_email(guide_email: str, guide_name: str, guide_erp: str, review_name: str, student_rows: list[dict]):
-    sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
-    greeting_name = guide_name.strip() if guide_name and guide_name.strip() else f"Faculty (ERP: {guide_erp})"
-    lines = [
-        f"Dear {greeting_name},\n",
-        f"Please find below the {review_name} panel remarks for your guided student(s) (Guide ERP ID: {guide_erp}):\n",
-    ]
-    for r in student_rows:
-        remark_text = str(r.get("Remarks", "")).strip() or "No specific remarks entered."
-        lines.append(
-            f"• {r['Reg_No']} — {r['Student_Name']} (Panel {r['Panel_No']} • {r['Project_Type']})\n"
-            f"  Project Title: {r.get('Project_Title', 'N/A')}\n"
-            f"  Attendance Status: {r.get('Status', 'PENDING')}\n"
-            f"  Panel Remarks: {remark_text}\n"
-        )
-    lines.append("Regards,\nVIT SCORE Project Evaluation System")
-
-    msg = EmailMessage()
-    msg["Subject"] = f"VIT SCORE — {review_name} Panel Remarks (Guide ERP: {guide_erp})"
-    msg["From"] = f"VIT SCORE Portal <{sender_email}>"
-    msg["To"] = guide_email
-    msg.set_content("\n".join(lines))
-
-    _send_smtp_message(msg)
-
 
 def _strip_tz(df: pd.DataFrame) -> pd.DataFrame:
     """Remove timezone info from datetime columns so Excel (openpyxl) can export them."""
@@ -2260,380 +2235,630 @@ if tab_panel is not None:
               st.error(f"Database error: {e}")
 
   # ---------------------------------------------------------
-# 6. TAB 2: GUIDE MARK ENTRY (INDEPENDENT OF PANEL REVIEWS)
+# 6. TAB 2: GUIDE PORTAL (MARK ENTRY + VIEW REVIEW COMMENTS)
 # ---------------------------------------------------------
 if tab_guide is not None:
   with tab_guide:
-      if not guide_open_global:
-          st.markdown('<div class="section-card-amber"><h3>🔒 Guide Mark Entry — Currently Closed</h3></div>', unsafe_allow_html=True)
-          st.warning("Guide Mark Entry is currently **disabled** by the Administrator.")
-          if st.button("🔄 Check Again", key="guide_check_enabled_btn"):
-              st.cache_data.clear()
-              st.rerun()
-      else:
-          if st.session_state.get("active_guide_erp") and time.time() - st.session_state.get("guide_login_at", time.time()) > 1800:
-              clear_guide_auth_state()
-              st.warning("Guide session expired after 30 minutes. Please verify via OTP again.")
+      if st.session_state.get("active_guide_erp") and time.time() - st.session_state.get("guide_login_at", time.time()) > 1800:
+          clear_guide_auth_state()
+          st.warning("Guide session expired after 30 minutes. Please verify via OTP again.")
 
-          active_guide_erp = st.session_state.get("active_guide_erp", "")
-          active_guide_email = st.session_state.get("active_guide_email", "")
-          active_guide_name = st.session_state.get("active_guide_name", "")
+      active_guide_erp = st.session_state.get("active_guide_erp", "")
+      active_guide_email = st.session_state.get("active_guide_email", "")
+      active_guide_name = st.session_state.get("active_guide_name", "")
 
-          if not (active_guide_erp and active_guide_email):
-              st.markdown('<div class="section-card"><h3>🔑 Project Guide Email OTP Authentication</h3></div>', unsafe_allow_html=True)
-              g_col1, g_col2, g_col3 = st.columns([2, 2, 1])
-              with g_col1:
-                  guide_email_input = st.text_input("Registered Full VIT Email (with @domain)", key="guide_email_login_input").strip().lower()
-              with g_col2:
-                  guide_erp_input = st.text_input("Guide ERP ID", key="guide_erp_login_input").strip()
-              with g_col3:
+      if not (active_guide_erp and active_guide_email):
+          st.markdown('<div class="section-card"><h3>🔑 Project Guide Email OTP Authentication</h3></div>', unsafe_allow_html=True)
+          g_col1, g_col2, g_col3 = st.columns([2, 2, 1])
+          with g_col1:
+              guide_email_input = st.text_input("Registered Full VIT Email (with @domain)", key="guide_email_login_input").strip().lower()
+          with g_col2:
+              guide_erp_input = st.text_input("Guide ERP ID", key="guide_erp_login_input").strip()
+          with g_col3:
+              st.write("")
+              st.write("")
+              guide_send_otp_btn = st.button("📧 Send OTP", type="primary", use_container_width=True, key="guide_send_otp")
+
+          if guide_send_otp_btn:
+              if not guide_email_input and not guide_erp_input:
+                  st.error("Enter your registered full VIT Email and/or Guide ERP ID.")
+              elif guide_email_input and ("@" not in guide_email_input or "." not in guide_email_input.split("@", 1)[-1]):
+                  st.error("Please enter your full email address including the domain (e.g., name@vit.ac.in).")
+              else:
+                  try:
+                      guides_df = db.read_guides()
+                      if guides_df.empty:
+                          st.error("No guides found in Supabase.")
+                      else:
+                          guides_df["ERP_Norm"] = guides_df["Guide_ERP"].apply(norm_erp)
+                          guides_df["Email_Clean"] = guides_df["Guide_Email"].astype(str).str.replace("'", "").str.strip().str.lower()
+                          guides_df["User_Clean"] = guides_df["Email_Clean"].apply(extract_username)
+                          matched_g = guides_df.copy()
+                          if guide_email_input:
+                              if "@" in guide_email_input:
+                                  matched_g = matched_g[matched_g["Email_Clean"] == guide_email_input]
+                              else:
+                                  matched_g = matched_g[matched_g["User_Clean"] == extract_username(guide_email_input)]
+                          if guide_erp_input:
+                              matched_g = matched_g[matched_g["ERP_Norm"] == norm_erp(guide_erp_input)]
+
+                          unique_identities = matched_g[["ERP_Norm", "Email_Clean"]].drop_duplicates()
+                          if matched_g.empty:
+                              st.error("Guide Email / ERP ID not found.")
+                          elif len(unique_identities) > 1:
+                              st.error("Multiple records matched. Enter BOTH exact VIT Email and Guide ERP ID.")
+                          else:
+                              g_row = matched_g.iloc[0]
+                              g_erp_found = norm_erp(g_row["Guide_ERP"])
+                              g_email_found = str(g_row["Email_Clean"]).strip()
+                              g_name_found = str(g_row.get("Guide_Name", "")).strip()
+                              g_scope_key = f"GUIDE_{g_erp_found}_{g_email_found}"
+                              allowed, limit_msg = check_and_record_otp_send(g_scope_key)
+                              if not allowed:
+                                  st.warning(limit_msg)
+                              else:
+                                  otp_code = f"{secrets.randbelow(1000000):06d}"
+                                  with st.spinner(f"Sending 6-digit OTP to {g_email_found}..."):
+                                      send_otp_email(g_email_found, f"Guide ERP {g_erp_found}", otp_code)
+                                  store_server_otp(g_scope_key, hmac_otp(otp_code, f"GUIDE_{g_erp_found}", g_email_found))
+                                  st.session_state["guide_otp_pending_erp"] = g_erp_found
+                                  st.session_state["guide_otp_pending_email"] = g_email_found
+                                  st.session_state["guide_otp_pending_name"] = g_name_found
+                                  st.session_state["guide_otp_pending_scope"] = g_scope_key
+                                  st.success(f"✅ A 6-digit OTP has been sent to **{g_email_found}**.")
+                  except Exception as e:
+                      st.error(f"Failed to send Guide OTP: {e}")
+
+          if st.session_state.get("guide_otp_pending_scope"):
+              g_pend_email = st.session_state.get("guide_otp_pending_email", "")
+              g_pend_erp = st.session_state.get("guide_otp_pending_erp", "")
+              g_pend_name = st.session_state.get("guide_otp_pending_name", "")
+              g_pend_scope = st.session_state.get("guide_otp_pending_scope", "")
+              st.markdown(
+                  f'<div class="otp-banner">📩 Enter the 6-digit OTP sent to <b>{esc(g_pend_email)}</b> (Guide ERP: <b>{esc(g_pend_erp)}</b>)</div>',
+                  unsafe_allow_html=True,
+              )
+              go_col1, go_col2, go_col3 = st.columns([2, 1, 1])
+              with go_col1:
+                  g_entered_otp = st.text_input("6-Digit Verification OTP", max_chars=6, key="guide_otp_code_input").strip()
+              with go_col2:
                   st.write("")
                   st.write("")
-                  guide_send_otp_btn = st.button("📧 Send OTP", type="primary", use_container_width=True, key="guide_send_otp")
+                  g_verify_btn = st.button("🔓 Verify & Load Students", type="primary", use_container_width=True, key="guide_verify_otp")
+              with go_col3:
+                  st.write("")
+                  st.write("")
+                  g_resend_btn = st.button("🔄 Resend OTP", use_container_width=True, key="guide_resend_otp")
 
-              if guide_send_otp_btn:
-                  if not guide_email_input and not guide_erp_input:
-                      st.error("Enter your registered full VIT Email and/or Guide ERP ID.")
-                  elif guide_email_input and ("@" not in guide_email_input or "." not in guide_email_input.split("@", 1)[-1]):
-                      st.error("Please enter your full email address including the domain (e.g., name@vit.ac.in).")
+              if g_resend_btn:
+                  allowed, limit_msg = check_and_record_otp_send(g_pend_scope)
+                  if not allowed:
+                      st.warning(limit_msg)
                   else:
                       try:
-                          guides_df = db.read_guides()
-                          if guides_df.empty:
-                              st.error("No guides found in Supabase.")
-                          else:
-                              guides_df["ERP_Norm"] = guides_df["Guide_ERP"].apply(norm_erp)
-                              guides_df["Email_Clean"] = guides_df["Guide_Email"].astype(str).str.replace("'", "").str.strip().str.lower()
-                              guides_df["User_Clean"] = guides_df["Email_Clean"].apply(extract_username)
-                              matched_g = guides_df.copy()
-                              if guide_email_input:
-                                  if "@" in guide_email_input:
-                                      matched_g = matched_g[matched_g["Email_Clean"] == guide_email_input]
-                                  else:
-                                      matched_g = matched_g[matched_g["User_Clean"] == extract_username(guide_email_input)]
-                              if guide_erp_input:
-                                  matched_g = matched_g[matched_g["ERP_Norm"] == norm_erp(guide_erp_input)]
-
-                              unique_identities = matched_g[["ERP_Norm", "Email_Clean"]].drop_duplicates()
-                              if matched_g.empty:
-                                  st.error("Guide Email / ERP ID not found.")
-                              elif len(unique_identities) > 1:
-                                  st.error("Multiple records matched. Enter BOTH exact VIT Email and Guide ERP ID.")
-                              else:
-                                  g_row = matched_g.iloc[0]
-                                  g_erp_found = norm_erp(g_row["Guide_ERP"])
-                                  g_email_found = str(g_row["Email_Clean"]).strip()
-                                  g_name_found = str(g_row.get("Guide_Name", "")).strip()
-                                  g_scope_key = f"GUIDE_{g_erp_found}_{g_email_found}"
-                                  allowed, limit_msg = check_and_record_otp_send(g_scope_key)
-                                  if not allowed:
-                                      st.warning(limit_msg)
-                                  else:
-                                      otp_code = f"{secrets.randbelow(1000000):06d}"
-                                      with st.spinner(f"Sending 6-digit OTP to {g_email_found}..."):
-                                          send_otp_email(g_email_found, f"Guide ERP {g_erp_found}", otp_code)
-                                      store_server_otp(g_scope_key, hmac_otp(otp_code, f"GUIDE_{g_erp_found}", g_email_found))
-                                      st.session_state["guide_otp_pending_erp"] = g_erp_found
-                                      st.session_state["guide_otp_pending_email"] = g_email_found
-                                      st.session_state["guide_otp_pending_name"] = g_name_found
-                                      st.session_state["guide_otp_pending_scope"] = g_scope_key
-                                      st.success(f"✅ A 6-digit OTP has been sent to **{g_email_found}**.")
+                          new_otp = f"{secrets.randbelow(1000000):06d}"
+                          with st.spinner(f"Resending OTP to {g_pend_email}..."):
+                              send_otp_email(g_pend_email, f"Guide ERP {g_pend_erp}", new_otp)
+                          store_server_otp(g_pend_scope, hmac_otp(new_otp, f"GUIDE_{g_pend_erp}", g_pend_email))
+                          st.success(f"✅ New OTP sent to **{g_pend_email}**.")
                       except Exception as e:
-                          st.error(f"Failed to send Guide OTP: {e}")
+                          st.error(f"Could not resend OTP: {e}")
 
-              if st.session_state.get("guide_otp_pending_scope"):
-                  g_pend_email = st.session_state.get("guide_otp_pending_email", "")
-                  g_pend_erp = st.session_state.get("guide_otp_pending_erp", "")
-                  g_pend_name = st.session_state.get("guide_otp_pending_name", "")
-                  g_pend_scope = st.session_state.get("guide_otp_pending_scope", "")
-                  st.markdown(
-                      f'<div class="otp-banner">📩 Enter the 6-digit OTP sent to <b>{esc(g_pend_email)}</b> (Guide ERP: <b>{esc(g_pend_erp)}</b>)</div>',
-                      unsafe_allow_html=True,
-                  )
-                  go_col1, go_col2, go_col3 = st.columns([2, 1, 1])
-                  with go_col1:
-                      g_entered_otp = st.text_input("6-Digit Verification OTP", max_chars=6, key="guide_otp_code_input").strip()
-                  with go_col2:
-                      st.write("")
-                      st.write("")
-                      g_verify_btn = st.button("🔓 Verify & Load Students", type="primary", use_container_width=True, key="guide_verify_otp")
-                  with go_col3:
-                      st.write("")
-                      st.write("")
-                      g_resend_btn = st.button("🔄 Resend OTP", use_container_width=True, key="guide_resend_otp")
-
-                  if g_resend_btn:
-                      allowed, limit_msg = check_and_record_otp_send(g_pend_scope)
-                      if not allowed:
-                          st.warning(limit_msg)
+              if g_verify_btn:
+                  if not g_entered_otp or len(g_entered_otp) != 6 or not g_entered_otp.isdigit():
+                      st.error("Please enter a valid 6-digit numeric OTP.")
+                  else:
+                      ok, err_msg = verify_server_otp(g_pend_scope, hmac_otp(g_entered_otp, f"GUIDE_{g_pend_erp}", g_pend_email))
+                      if ok:
+                          st.session_state["active_guide_erp"] = g_pend_erp
+                          st.session_state["active_guide_email"] = g_pend_email
+                          st.session_state["active_guide_name"] = g_pend_name
+                          st.session_state["guide_login_at"] = time.time()
+                          for k in ["guide_otp_pending_erp", "guide_otp_pending_email", "guide_otp_pending_name", "guide_otp_pending_scope"]:
+                              st.session_state.pop(k, None)
+                          st.rerun()
                       else:
-                          try:
-                              new_otp = f"{secrets.randbelow(1000000):06d}"
-                              with st.spinner(f"Resending OTP to {g_pend_email}..."):
-                                  send_otp_email(g_pend_email, f"Guide ERP {g_pend_erp}", new_otp)
-                              store_server_otp(g_pend_scope, hmac_otp(new_otp, f"GUIDE_{g_pend_erp}", g_pend_email))
-                              st.success(f"✅ New OTP sent to **{g_pend_email}**.")
-                          except Exception as e:
-                              st.error(f"Could not resend OTP: {e}")
+                          st.error(err_msg)
 
-                  if g_verify_btn:
-                      if not g_entered_otp or len(g_entered_otp) != 6 or not g_entered_otp.isdigit():
-                          st.error("Please enter a valid 6-digit numeric OTP.")
-                      else:
-                          ok, err_msg = verify_server_otp(g_pend_scope, hmac_otp(g_entered_otp, f"GUIDE_{g_pend_erp}", g_pend_email))
-                          if ok:
-                              st.session_state["active_guide_erp"] = g_pend_erp
-                              st.session_state["active_guide_email"] = g_pend_email
-                              st.session_state["active_guide_name"] = g_pend_name
-                              st.session_state["guide_login_at"] = time.time()
-                              for k in ["guide_otp_pending_erp", "guide_otp_pending_email", "guide_otp_pending_name", "guide_otp_pending_scope"]:
-                                  st.session_state.pop(k, None)
-                              st.rerun()
-                          else:
-                              st.error(err_msg)
-
-          if active_guide_erp and active_guide_email:
-              if st.button("🚪 Logout from Guide Portal", key="guide_logout"):
+      if active_guide_erp and active_guide_email:
+          g_top_c1, g_top_c2 = st.columns([5.2, 1.3], vertical_alignment="center")
+          with g_top_c1:
+              st.success(f"✅ OTP Verified | Guide: **{active_guide_name or active_guide_email}** | ERP ID: **{active_guide_erp}**")
+          with g_top_c2:
+              if st.button("🚪 Logout from Guide Portal", key="guide_logout", use_container_width=True):
                   clear_guide_auth_state()
                   st.rerun()
-              try:
-                  students_df = db.read_students()
-                  guide_criteria_df = db.read_criteria(is_guide=True)
-                  submitted_guide_df = db.read_submitted_guides()
 
-                  st.success(f"✅ OTP Verified | Guide: **{active_guide_name or active_guide_email}** | ERP ID: **{active_guide_erp}**")
-                  is_guide_locked = (
-                      not submitted_guide_df.empty
-                      and (submitted_guide_df["Guide_ERP"].apply(norm_erp) == norm_erp(active_guide_erp)).any()
-                  )
-                  if is_guide_locked:
-                      st.warning("🔒 Your guide marks have been finalized and locked.")
+          try:
+              students_df = db.read_students()
+              students_df["ERP_Norm"] = students_df.apply(
+                  lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
+                  axis=1,
+              )
+              guide_students = students_df[students_df["ERP_Norm"] == norm_erp(active_guide_erp)].copy()
 
-                  students_df["ERP_Norm"] = students_df.apply(
-                      lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
-                      axis=1,
-                  )
-                  guide_students = students_df[students_df["ERP_Norm"] == norm_erp(active_guide_erp)].copy()
+              g_tab_marks, g_tab_comments = st.tabs([
+                  "📝 Mark Entry",
+                  "💬 View Review Comments",
+              ])
 
-                  if guide_students.empty:
-                      st.info(f"No students mapped to Guide ERP ID **{active_guide_erp}**.")
-                  elif guide_criteria_df.empty:
-                      st.warning("Guide evaluation criteria have not been uploaded by Admin yet.")
+              # --- SUB-TAB 1: GUIDE MARK ENTRY (PANEL-STYLE SINGLE STUDENT VIEW) ---
+              with g_tab_marks:
+                  if not guide_open_global:
+                      st.markdown('<div class="section-card-amber"><h3>🔒 Guide Mark Entry — Currently Closed</h3></div>', unsafe_allow_html=True)
+                      st.warning("Guide Mark Entry is currently **disabled** by the Administrator. You can still view your students' review comments in the **View Review Comments** tab.")
+                      if st.button("🔄 Check Again", key="guide_check_enabled_btn"):
+                          st.cache_data.clear()
+                          st.rerun()
                   else:
-                      all_guide_marks = db.read_marks(is_guide=True)
-                      st.markdown('<div class="section-card-teal"><h3>📝 Guided Students Evaluation Entry</h3></div>', unsafe_allow_html=True)
+                      guide_criteria_df = db.read_criteria(is_guide=True)
+                      submitted_guide_df = db.read_submitted_guides()
 
-                      g_saved_count = 0
-                      for _, stu in guide_students.iterrows():
-                          reg_no = str(stu["Reg_No"]).strip().upper()
-                          stu_name = str(stu["Student_Name"]).strip()
-                          stu_panel = norm_panel(stu.get("Panel_No", ""))
-                          proj_title = str(stu["Project_Title"]).strip()
-                          stu_proj_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
+                      is_guide_locked = (
+                          not submitted_guide_df.empty
+                          and (submitted_guide_df["Guide_ERP"].apply(norm_erp) == norm_erp(active_guide_erp)).any()
+                      )
+                      if is_guide_locked:
+                          st.warning("🔒 Your guide marks have been finalized and locked.")
 
-                          stu_criteria_df = get_criteria_for_type(guide_criteria_df, stu_proj_type)
-                          crit_records = stu_criteria_df.to_dict("records")
-                          num_cols = min(5, max(1, len(crit_records)))
-                          max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
+                      if guide_students.empty:
+                          st.info(f"No students mapped to Guide ERP ID **{active_guide_erp}**.")
+                      elif guide_criteria_df.empty:
+                          st.warning("Guide evaluation criteria have not been uploaded by Admin yet.")
+                      else:
+                          all_guide_marks = db.read_marks(is_guide=True)
 
-                          existing = (
-                              all_guide_marks[all_guide_marks["Reg_No"].astype(str).str.strip().str.upper() == reg_no]
-                              if not all_guide_marks.empty
-                              else pd.DataFrame()
-                          )
-                          prev_row = existing.iloc[0].to_dict() if not existing.empty else {}
-                          prev_status = str(prev_row.get("Status", "")).upper()
-                          row_valid = is_valid_saved_record(prev_row, max_possible)
-                          if row_valid:
-                              g_saved_count += 1
+                          # Build compact roster summary for instant overview
+                          g_roster_rows = []
+                          g_student_lookup = {}
+                          g_saved_count = 0
+                          for _, stu in guide_students.iterrows():
+                              reg_no = str(stu["Reg_No"]).strip().upper()
+                              stu_name = str(stu["Student_Name"]).strip()
+                              stu_panel = norm_panel(stu.get("Panel_No", ""))
+                              proj_title = str(stu["Project_Title"]).strip()
+                              stu_proj_type = normalize_project_type(stu.get("Project_Type", TYPE_INHOUSE))
+                              stu_criteria_df = get_criteria_for_type(guide_criteria_df, stu_proj_type)
+                              crit_records = stu_criteria_df.to_dict("records")
+                              max_possible = sum(float(c["Max_Marks"]) for c in crit_records)
 
-                          status_badge = (
-                              f"🟢 SAVED ({prev_row.get('Total_Marks', '')})"
-                              if row_valid and prev_status == "PRESENT"
-                              else ("🟠 ABSENT (AB)" if row_valid and prev_status == "AB" else "🟣 PENDING")
-                          )
+                              existing = (
+                                  all_guide_marks[all_guide_marks["Reg_No"].astype(str).str.strip().str.upper() == reg_no]
+                                  if not all_guide_marks.empty
+                                  else pd.DataFrame()
+                              )
+                              prev_row = existing.iloc[0].to_dict() if not existing.empty else {}
+                              prev_status = str(prev_row.get("Status", "")).upper()
+                              row_valid = is_valid_saved_record(prev_row, max_possible)
+                              if row_valid:
+                                  g_saved_count += 1
 
-                          with st.expander(
-                              f"{status_badge}  |  Panel {stu_panel}  |  [{stu_proj_type}]  |  {reg_no} — {stu_name}  •  {proj_title[:45]}",
-                              expanded=not row_valid,
-                          ):
-                              pill_cls = "ptype-pill-offcampus" if stu_proj_type == TYPE_OFFCAMPUS else "ptype-pill-inhouse"
+                              status_label = (
+                                  "SAVED"
+                                  if row_valid and prev_status == "PRESENT"
+                                  else ("ABSENT (AB)" if row_valid and prev_status == "AB" else "PENDING")
+                              )
+                              status_icon = "🟢" if status_label == "SAVED" else ("🟠" if status_label == "ABSENT (AB)" else "🟣")
+
+                              g_roster_rows.append(
+                                  {
+                                      "Status": f"{status_icon} {status_label}",
+                                      "Reg_No": reg_no,
+                                      "Student_Name": stu_name,
+                                      "Panel_No": stu_panel,
+                                      "Project_Type": stu_proj_type,
+                                  }
+                              )
+                              g_student_lookup[reg_no] = {
+                                  "reg_no": reg_no,
+                                  "stu_name": stu_name,
+                                  "stu_panel": stu_panel,
+                                  "proj_title": proj_title,
+                                  "stu_proj_type": stu_proj_type,
+                                  "guide_name_raw": str(stu.get("Guide_Name", "")).strip(),
+                                  "crit_records": crit_records,
+                                  "max_possible": max_possible,
+                                  "prev_row": prev_row,
+                                  "prev_status": prev_status,
+                                  "row_valid": row_valid,
+                                  "status_label": status_label,
+                                  "status_icon": status_icon,
+                              }
+
+                          g_total_count = len(guide_students)
+                          g_present_saved_cnt = sum(1 for r in g_roster_rows if "🟢 SAVED" in r["Status"])
+                          g_absent_saved_cnt = sum(1 for r in g_roster_rows if "🟠 ABSENT" in r["Status"])
+                          g_pending_cnt_hdr = sum(1 for r in g_roster_rows if "PENDING" in r["Status"])
+                          g_pct = int((g_saved_count / g_total_count) * 100) if g_total_count > 0 else 0
+
+                          gh_c1, gh_c2, gh_c_lock = st.columns([3.8, 3.2, 1.8], vertical_alignment="center")
+                          with gh_c1:
                               st.markdown(
-                                  f'<div class="{pill_cls}">📂 Guide Rubric ({esc(stu_proj_type)}): {len(crit_records)} Criteria • Max {max_possible:.1f}</div>',
+                                  '<div class="section-card-teal" style="margin:0;"><h3>📝 Guided Students Evaluation Entry</h3></div>',
                                   unsafe_allow_html=True,
                               )
+                          with gh_c2:
+                              st.markdown(
+                                  f"""
+                                  <div class="progress-banner" style="margin:0;">
+                                      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                                          <span>📊 Guide Progress: {g_saved_count} / {g_total_count} saved ({g_pct}%)</span>
+                                          <span style="background:#10b981; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:0.75rem; font-weight:800;">{g_pct}%</span>
+                                      </div>
+                                      <div class="progress-track"><div class="progress-fill" style="width: {g_pct}%;"></div></div>
+                                      <div style="font-size:0.72rem; font-weight:700; color:#334155; margin-top:4px;">
+                                          <span style="color:#059669;">● Saved ({g_present_saved_cnt})</span> &bull;
+                                          <span style="color:#d97706;">● Absent ({g_absent_saved_cnt})</span> &bull;
+                                          <span style="color:#7c3aed;">● Pending ({g_pending_cnt_hdr})</span>
+                                      </div>
+                                  </div>
+                                  """,
+                                  unsafe_allow_html=True,
+                              )
+                          with gh_c_lock:
+                              if not is_guide_locked:
+                                  if st.button(
+                                      "🔒 Lock & Final Submit",
+                                      type="primary",
+                                      disabled=(g_saved_count < g_total_count),
+                                      key="guide_final_submit",
+                                      use_container_width=True,
+                                  ):
+                                      db.submit_guide(norm_erp(active_guide_erp), active_guide_name, active_guide_email)
+                                      db.append_audit("GUIDE_MARKS_SUBMITTED", active_guide_email, "", "", f"ERP={active_guide_erp}")
+                                      st.success("Your guide marks have been locked and submitted!")
+                                      st.rerun()
+                              else:
+                                  st.button("🔒 Guide Locked", disabled=True, key="guide_locked_badge", use_container_width=True)
 
-                              is_absent = st.checkbox(
-                                  "Mark Student Absent / Not Applicable (AB)",
-                                  value=(prev_status == "AB"),
-                                  key=f"g_ab_{reg_no}",
-                                  disabled=is_guide_locked,
+                          # Quick filter & searchable single-student selector (same as Panel login)
+                          g_all_count = len(g_roster_rows)
+                          g_pending_count = sum(1 for r in g_roster_rows if "PENDING" in r["Status"])
+                          gs_c1, gs_prev, gs_next, gs_c2 = st.columns([2.6, 0.55, 0.55, 1.3], vertical_alignment="bottom")
+                          with gs_c2:
+                              g_status_filter = st.radio(
+                                  "Filter List",
+                                  ["All", "Pending Only"],
+                                  format_func=lambda opt: f"All ({g_all_count})" if opt == "All" else f"Pending Only ({g_pending_count})",
+                                  horizontal=True,
+                                  key=f"g_filter_{active_guide_erp}",
                               )
 
-                              with st.container():
-                                  raw_entered_scores = {}
-                                  display_total = 0.0
-                                  guide_exceed_errors = []
-                                  for row_start in range(0, len(crit_records), num_cols):
-                                      row_items = crit_records[row_start : row_start + num_cols]
-                                      cols = st.columns(num_cols)
-                                      for col_idx, crow in enumerate(row_items):
-                                          c_idx = row_start + col_idx
-                                          cname = clean_header_text(crow["Criterion_Name"])
-                                          max_m = float(crow["Max_Marks"])
-                                          w_key = f"gm_{reg_no}_{c_idx}"
-                                          prev_val = get_prev_score(prev_row, cname) if prev_row else None
-                                          default_m = min(max(prev_val, 0.0), max_m) if prev_val is not None else None
-                                          cur_val = st.session_state.get(w_key, default_m)
-                                          is_exceeded = (not is_absent) and (cur_val is not None) and (float(cur_val) > max_m or float(cur_val) < 0.0)
-                                          card_cls = "mark-card-error" if is_exceeded else f"mark-card-{c_idx % 5}"
-                                          with cols[col_idx]:
-                                              icon = get_criterion_icon(cname)
-                                              st.markdown(
-                                                  f'<div class="mark-card-wrap {card_cls}"><div class="mark-card-title">{icon} {esc(cname)}<br>(Max {max_m:.1f})</div></div>',
-                                                  unsafe_allow_html=True,
-                                              )
-                                              val = st.number_input(
-                                                  f"{cname} (Max {max_m})",
-                                                  min_value=0.0,
-                                                  value=default_m,
-                                                  step=0.5,
-                                                  placeholder=f"0 – {max_m}",
-                                                  format="%.1f",
-                                                  key=w_key,
-                                                  label_visibility="collapsed",
-                                                  disabled=is_guide_locked or is_absent,
-                                              )
-                                              if (not is_absent) and (val is not None) and (float(val) > max_m):
-                                                  st.markdown(f'<div class="mark-card-err-msg">⚠️ Exceeds Max {max_m:.1f}!</div>', unsafe_allow_html=True)
-                                                  guide_exceed_errors.append(f"{cname} (Max {max_m:.1f})")
-                                          raw_entered_scores[cname] = val
-                                          if not is_absent and val is not None:
-                                              display_total += val
-
-                                  prev_g_rem_val = str(prev_row.get("Remarks", "")).strip()
-                                  default_g_rem = (
-                                      prev_g_rem_val if prev_g_rem_val else "Absent"
-                                  ) if is_absent else (
-                                      "" if prev_g_rem_val.lower() == "absent" else prev_g_rem_val
+                          g_filtered_regs = [
+                              r["Reg_No"]
+                              for r in g_roster_rows
+                              if g_status_filter == "All" or "PENDING" in r["Status"]
+                          ]
+                          if not g_filtered_regs:
+                              st.success("🎉 All guided students are saved! You can switch to 'All' to review/edit, or click Lock & Final Submit above.")
+                          else:
+                              g_option_labels = {
+                                  reg: f"{g_student_lookup[reg]['status_icon']} {reg} — {g_student_lookup[reg]['stu_name']} [Panel {g_student_lookup[reg]['stu_panel']} • {g_student_lookup[reg]['stu_proj_type']}]"
+                                  for reg in g_filtered_regs
+                              }
+                              g_sel_key = f"g_sel_{active_guide_erp}_{g_status_filter}"
+                              if g_sel_key in st.session_state and st.session_state[g_sel_key] not in g_filtered_regs:
+                                  st.session_state.pop(g_sel_key, None)
+                              with gs_c1:
+                                  g_selected_reg = st.selectbox(
+                                      f"🔍 Select Student to Evaluate — Showing {len(g_filtered_regs)} of {g_all_count} (type Reg No or Name to search)",
+                                      options=g_filtered_regs,
+                                      format_func=lambda r: g_option_labels[r],
+                                      key=g_sel_key,
                                   )
-                                  g_rem_key = f"g_rem_{reg_no}_{'ab' if is_absent else 'pr'}"
-                                  g_pending_key = f"pending_{g_rem_key}"
-                                  if g_pending_key in st.session_state:
-                                      st.session_state[g_rem_key] = st.session_state.pop(g_pending_key)
-                                  elif g_rem_key not in st.session_state:
-                                      st.session_state[g_rem_key] = default_g_rem
-                                  gr_c1, gr_c2 = st.columns([4, 1])
-                                  with gr_c1:
+                              g_cur_idx = g_filtered_regs.index(g_selected_reg)
+
+                              def _g_go_prev(_k=g_sel_key, _regs=g_filtered_regs, _i=g_cur_idx):
+                                  if _i > 0:
+                                      st.session_state[_k] = _regs[_i - 1]
+
+                              def _g_go_next(_k=g_sel_key, _regs=g_filtered_regs, _i=g_cur_idx):
+                                  if _i < len(_regs) - 1:
+                                      st.session_state[_k] = _regs[_i + 1]
+
+                              with gs_prev:
+                                  st.button(
+                                      "← Prev",
+                                      disabled=(g_cur_idx <= 0),
+                                      key=f"prev_{g_sel_key}",
+                                      on_click=_g_go_prev,
+                                      use_container_width=True,
+                                  )
+                              with gs_next:
+                                  st.button(
+                                      "Next →",
+                                      disabled=(g_cur_idx >= len(g_filtered_regs) - 1),
+                                      key=f"next_{g_sel_key}",
+                                      on_click=_g_go_next,
+                                      use_container_width=True,
+                                  )
+
+                              g_info = g_student_lookup[g_selected_reg]
+                              reg_no = g_info["reg_no"]
+                              stu_name = g_info["stu_name"]
+                              stu_panel = g_info["stu_panel"]
+                              proj_title = g_info["proj_title"]
+                              stu_proj_type = g_info["stu_proj_type"]
+                              crit_records = g_info["crit_records"]
+                              max_possible = g_info["max_possible"]
+                              prev_row = g_info["prev_row"]
+                              prev_status = g_info["prev_status"]
+                              row_valid = g_info["row_valid"]
+                              num_cols = min(5, max(1, len(crit_records)))
+
+                              status_badge = (
+                                  f"🟢 SAVED ({prev_row.get('Total_Marks', '')})"
+                                  if row_valid and prev_status == "PRESENT"
+                                  else ("🟠 ABSENT (AB)" if row_valid and prev_status == "AB" else "🟣 PENDING")
+                              )
+
+                              with st.container(border=True):
+                                  st.markdown(f"#### {status_badge}  |  Panel {esc(stu_panel)}  |  {esc(reg_no)} — {esc(stu_name)}")
+                                  if proj_title:
+                                      st.markdown(
+                                          f"<div style='font-size:1.25rem; font-weight:700; color:#1e293b; margin:2px 0 8px 0;'>Project Title: {esc(proj_title)}</div>",
+                                          unsafe_allow_html=True,
+                                      )
+                                  pill_cls = "ptype-pill-offcampus" if stu_proj_type == TYPE_OFFCAMPUS else "ptype-pill-inhouse"
+                                  g_meta_c1, g_meta_c2, _ = st.columns([2.2, 1.9, 2.9], vertical_alignment="center")
+                                  with g_meta_c1:
+                                      st.markdown(
+                                          f'<div class="{pill_cls}" style="margin:0;">📂 Guide Rubric ({esc(stu_proj_type)}): {len(crit_records)} Criteria • Max {max_possible:.1f}</div>',
+                                          unsafe_allow_html=True,
+                                      )
+                                  with g_meta_c2:
+                                      is_absent = st.checkbox(
+                                          "Mark Student Absent / N/A (AB)",
+                                          value=(prev_status == "AB"),
+                                          key=f"g_ab_{active_guide_erp}_{reg_no}",
+                                          disabled=is_guide_locked,
+                                      )
+
+                                  with st.container():
+                                      raw_entered_scores = {}
+                                      display_total = 0.0
+                                      guide_exceed_errors = []
+                                      for row_start in range(0, len(crit_records), num_cols):
+                                          row_items = crit_records[row_start : row_start + num_cols]
+                                          cols = st.columns(num_cols)
+                                          for col_idx, crow in enumerate(row_items):
+                                              c_idx = row_start + col_idx
+                                              cname = clean_header_text(crow["Criterion_Name"])
+                                              max_m = float(crow["Max_Marks"])
+                                              w_key = f"gm_{active_guide_erp}_{reg_no}_{c_idx}"
+                                              prev_val = get_prev_score(prev_row, cname) if prev_row else None
+                                              default_m = min(max(prev_val, 0.0), max_m) if prev_val is not None else None
+                                              cur_val = st.session_state.get(w_key, default_m)
+                                              is_exceeded = (not is_absent) and (cur_val is not None) and (float(cur_val) > max_m or float(cur_val) < 0.0)
+                                              card_cls = "mark-card-error" if is_exceeded else f"mark-card-{c_idx % 5}"
+                                              with cols[col_idx]:
+                                                  icon = get_criterion_icon(cname)
+                                                  st.markdown(
+                                                      f'<div class="mark-card-wrap {card_cls}"><div class="mark-card-title">{icon} {esc(cname)}<br>(Max {max_m:.1f})</div></div>',
+                                                      unsafe_allow_html=True,
+                                                  )
+                                                  val = st.number_input(
+                                                      f"{cname} (Max {max_m})",
+                                                      min_value=0.0,
+                                                      value=default_m,
+                                                      step=0.5,
+                                                      placeholder=f"0 – {max_m}",
+                                                      format="%.1f",
+                                                      key=w_key,
+                                                      label_visibility="collapsed",
+                                                      disabled=is_guide_locked or is_absent,
+                                                  )
+                                                  if (not is_absent) and (val is not None) and (float(val) > max_m):
+                                                      st.markdown(f'<div class="mark-card-err-msg">⚠️ Exceeds Max {max_m:.1f}!</div>', unsafe_allow_html=True)
+                                                      guide_exceed_errors.append(f"{cname} (Max {max_m:.1f})")
+                                              raw_entered_scores[cname] = val
+                                              if not is_absent and val is not None:
+                                                  display_total += val
+
+                                      prev_g_rem_val = str(prev_row.get("Remarks", "")).strip()
+                                      default_g_rem = (
+                                          prev_g_rem_val if prev_g_rem_val else "Absent"
+                                      ) if is_absent else (
+                                          "" if prev_g_rem_val.lower() == "absent" else prev_g_rem_val
+                                      )
+                                      g_rem_key = f"g_rem_{active_guide_erp}_{reg_no}_{'ab' if is_absent else 'pr'}"
+                                      g_pending_key = f"pending_{g_rem_key}"
+                                      if g_pending_key in st.session_state:
+                                          st.session_state[g_rem_key] = st.session_state.pop(g_pending_key)
+                                      elif g_rem_key not in st.session_state:
+                                          st.session_state[g_rem_key] = default_g_rem
+
+                                      grem_lbl_c1, grem_lbl_c2, _ = st.columns([1.8, 1.4, 4.8], vertical_alignment="center")
+                                      with grem_lbl_c1:
+                                          st.markdown(
+                                              "<div style='font-weight:800; font-size:0.92rem; color:#0f766e;'>"
+                                              "💬 Guide Remarks <span style='color:#dc2626;'>(Mandatory *)</span></div>",
+                                              unsafe_allow_html=True,
+                                          )
+                                      with grem_lbl_c2:
+                                          polish_g_clicked = st.button(
+                                              "✨ Polish with AI",
+                                              key=f"polish_g_{active_guide_erp}_{reg_no}",
+                                              disabled=is_guide_locked or is_absent,
+                                              use_container_width=True,
+                                          )
+
                                       g_remarks = st.text_input(
                                           "Guide Remarks (Mandatory *)",
                                           placeholder="Enter guide evaluation remarks (required)...",
                                           key=g_rem_key,
+                                          label_visibility="collapsed",
                                           disabled=is_guide_locked,
                                       )
-                                  with gr_c2:
-                                      st.write("")
-                                      st.write("")
-                                      polish_g_clicked = st.button(
-                                          "✨ Polish with AI",
-                                          key=f"polish_g_{reg_no}",
-                                          disabled=is_guide_locked or is_absent,
-                                          use_container_width=True,
-                                      )
 
-                                  if is_absent:
-                                      st.markdown('<div class="score-pill-ab">⚠️ Status: <span>AB (Absent)</span></div>', unsafe_allow_html=True)
-                                  elif guide_exceed_errors:
-                                      st.markdown(
-                                          f'<div class="mark-val-error-banner">⚠️ <span>Fix validation errors: Score exceeds maximum allowed ({esc(", ".join(guide_exceed_errors))})</span></div>',
-                                          unsafe_allow_html=True,
-                                      )
-                                      st.markdown(
-                                          f'<div class="score-pill-error">🎯 Guide Total Score: <span>-- / {max_possible:.1f}</span></div>'
-                                          f'<div class="invalid-score-badge">⚠️ Invalid Score entered</div>',
-                                          unsafe_allow_html=True,
-                                      )
-                                  else:
-                                      st.markdown(
-                                          f'<div class="score-pill">🎯 Guide Total Score: <span>{display_total:.1f} / {max_possible:.1f}</span></div>',
-                                          unsafe_allow_html=True,
-                                      )
+                                      # Clickable quick-fill chips
+                                      gchip_c1, gchip_c2, gchip_c3, _ = st.columns([1.2, 1.8, 1.9, 3.1])
+                                      gchip_clicked = None
+                                      with gchip_c1:
+                                          if st.button("💬 Good progress", key=f"gchip1_{active_guide_erp}_{reg_no}", disabled=is_guide_locked or is_absent, use_container_width=True):
+                                              gchip_clicked = "Good progress"
+                                      with gchip_c2:
+                                          if st.button("💬 Regular in meetings", key=f"gchip2_{active_guide_erp}_{reg_no}", disabled=is_guide_locked or is_absent, use_container_width=True):
+                                              gchip_clicked = "Regular in meetings"
+                                      with gchip_c3:
+                                          if st.button("💬 Needs more testing", key=f"gchip3_{active_guide_erp}_{reg_no}", disabled=is_guide_locked or is_absent, use_container_width=True):
+                                              gchip_clicked = "Needs more testing"
 
-                                  g_save_clicked = st.button(f"💾 Save Guide Marks for {reg_no}", key=f"save_g_{reg_no}", type="primary", disabled=is_guide_locked or (bool(guide_exceed_errors) and not is_absent))
+                                      if guide_exceed_errors and not is_absent:
+                                          st.markdown(
+                                              f'<div class="mark-val-error-banner">⚠️ <span>Fix validation errors: Score exceeds maximum allowed ({esc(", ".join(guide_exceed_errors))})</span></div>',
+                                              unsafe_allow_html=True,
+                                          )
 
-                              if polish_g_clicked and not is_guide_locked and not is_absent:
-                                  raw_g_rem = str(st.session_state.get(g_rem_key, "")).strip()
-                                  if not raw_g_rem:
-                                      st.warning("Type a rough remark first, then click Polish with AI.")
-                                  else:
-                                      with st.spinner("Polishing remark with AI..."):
-                                          polished_g, ai_err_g = polish_remarks_with_ai(raw_g_rem)
-                                      if ai_err_g:
-                                          st.warning(ai_err_g)
-                                      else:
-                                          st.session_state[g_pending_key] = polished_g
-                                          st.success("✨ Remark polished! Review it and click Save.")
-                                          st.rerun()
+                                      gbot_c1, gbot_c2, _ = st.columns([2.2, 2.0, 3.8], vertical_alignment="center")
+                                      with gbot_c1:
+                                          if is_absent:
+                                              st.markdown('<div class="score-pill-ab" style="margin:0;">⚠️ Status: <span>AB (Absent)</span></div>', unsafe_allow_html=True)
+                                          elif guide_exceed_errors:
+                                              st.markdown(
+                                                  f'<div class="score-pill-error" style="margin:0;">🎯 Guide Total: <span>-- / {max_possible:.1f}</span></div>'
+                                                  f'<div class="invalid-score-badge" style="margin-left:6px;">⚠️ Invalid Score entered</div>',
+                                                  unsafe_allow_html=True,
+                                              )
+                                          else:
+                                              st.markdown(
+                                                  f'<div class="score-pill" style="margin:0;">🎯 Guide Total Score: <span>{display_total:.1f} / {max_possible:.1f}</span></div>',
+                                                  unsafe_allow_html=True,
+                                              )
+                                      with gbot_c2:
+                                          g_save_label = (
+                                              "⚠️ Fix Exceeded Marks"
+                                              if (guide_exceed_errors and not is_absent)
+                                              else f"💾 Save Guide Marks"
+                                          )
+                                          g_save_clicked = st.button(
+                                              g_save_label,
+                                              key=f"save_g_{active_guide_erp}_{reg_no}",
+                                              type="primary",
+                                              disabled=is_guide_locked or (bool(guide_exceed_errors) and not is_absent),
+                                              use_container_width=True,
+                                          )
 
-                              if g_save_clicked and not is_guide_locked:
-                                  clean_g_remarks = g_remarks.strip() or ("Absent" if is_absent else "")
-                                  validated_scores, computed_total, val_errors = validate_and_compute_scores(
-                                      crit_records, raw_entered_scores, is_absent
-                                  )
-                                  if not clean_g_remarks:
-                                      st.error("Guide Remarks are mandatory.")
-                                  elif val_errors:
-                                      st.error("Invalid marks:\n- " + "\n- ".join(val_errors))
-                                  else:
-                                      record = {
-                                          "Guide_ERP": norm_erp(active_guide_erp),
-                                          "Guide_Name": active_guide_name or str(stu.get("Guide_Name", "")).strip(),
-                                          "Panel_No": stu_panel,
-                                          "Reg_No": reg_no,
-                                          "Student_Name": stu_name,
-                                          "Project_Type": stu_proj_type,
-                                          "Status": "AB" if is_absent else "PRESENT",
-                                          "Total_Marks": computed_total,
-                                          "Remarks": clean_g_remarks,
-                                          "Updated_By": active_guide_email,
-                                          "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                                      }
-                                      db.upsert_guide_mark(record, validated_scores)
-                                      db.append_audit(
-                                          "GUIDE_MARKS_SAVED",
-                                          active_guide_email,
-                                          stu_panel,
-                                          reg_no,
-                                          f"ERP={active_guide_erp}; Status={record['Status']}; Total={computed_total}",
-                                      )
-                                      st.success(f"Saved Guide marks for {reg_no} ({stu_name}).")
+                                  if gchip_clicked and not is_guide_locked and not is_absent:
+                                      cur_gr = str(st.session_state.get(g_rem_key, "")).strip()
+                                      st.session_state[g_pending_key] = f"{cur_gr}. {gchip_clicked}" if cur_gr else gchip_clicked
                                       st.rerun()
 
-                      g_total_count = len(guide_students)
-                      g_pct = int((g_saved_count / g_total_count) * 100) if g_total_count > 0 else 0
-                      st.markdown(
-                          f"""
-                          <div class="progress-banner">
-                              📊 Guide Progress: {g_saved_count} / {g_total_count} saved ({g_pct}%)
-                              <div class="progress-track"><div class="progress-fill" style="width: {g_pct}%;"></div></div>
-                          </div>
-                          """,
-                          unsafe_allow_html=True,
-                      )
+                                  if polish_g_clicked and not is_guide_locked and not is_absent:
+                                      raw_g_rem = str(st.session_state.get(g_rem_key, "")).strip()
+                                      if not raw_g_rem:
+                                          st.warning("Type a rough remark first, then click Polish with AI.")
+                                      else:
+                                          with st.spinner("Polishing remark with AI..."):
+                                              polished_g, ai_err_g = polish_remarks_with_ai(raw_g_rem)
+                                          if ai_err_g:
+                                              st.warning(ai_err_g)
+                                          else:
+                                              st.session_state[g_pending_key] = polished_g
+                                              st.success("✨ Remark polished! Review it and click Save.")
+                                              st.rerun()
 
-                      if not is_guide_locked:
-                          if st.button(
-                              "✅ Final Submit & Lock Guide Marks",
-                              type="primary",
-                              disabled=(g_saved_count < g_total_count),
-                              key="guide_final_submit",
-                          ):
-                              db.submit_guide(norm_erp(active_guide_erp), active_guide_name, active_guide_email)
-                              db.append_audit("GUIDE_MARKS_SUBMITTED", active_guide_email, "", "", f"ERP={active_guide_erp}")
-                              st.success("Your guide marks have been locked and submitted!")
-                              st.rerun()
-              except Exception as e:
-                  st.error(f"Database error: {e}")
+                                  if g_save_clicked and not is_guide_locked:
+                                      clean_g_remarks = g_remarks.strip() or ("Absent" if is_absent else "")
+                                      validated_scores, computed_total, val_errors = validate_and_compute_scores(
+                                          crit_records, raw_entered_scores, is_absent
+                                      )
+                                      if not clean_g_remarks:
+                                          st.error("Guide Remarks are mandatory.")
+                                      elif val_errors:
+                                          st.error("Invalid marks:\n- " + "\n- ".join(val_errors))
+                                      else:
+                                          record = {
+                                              "Guide_ERP": norm_erp(active_guide_erp),
+                                              "Guide_Name": active_guide_name or g_info["guide_name_raw"],
+                                              "Panel_No": stu_panel,
+                                              "Reg_No": reg_no,
+                                              "Student_Name": stu_name,
+                                              "Project_Type": stu_proj_type,
+                                              "Status": "AB" if is_absent else "PRESENT",
+                                              "Total_Marks": computed_total,
+                                              "Remarks": clean_g_remarks,
+                                              "Updated_By": active_guide_email,
+                                              "Updated_At": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                          }
+                                          db.upsert_guide_mark(record, validated_scores)
+                                          db.append_audit(
+                                              "GUIDE_MARKS_SAVED",
+                                              active_guide_email,
+                                              stu_panel,
+                                              reg_no,
+                                              f"ERP={active_guide_erp}; Status={record['Status']}; Total={computed_total}",
+                                          )
+                                          st.success(f"Saved Guide marks for {reg_no} ({stu_name}).")
+                                          st.rerun()
+
+              # --- SUB-TAB 2: VIEW REVIEW COMMENTS (ALL STUDENTS, NO MARKS SHOWN) ---
+              with g_tab_comments:
+                  st.markdown('<div class="section-card"><h3>💬 Panel Review Comments for Your Guided Students</h3></div>', unsafe_allow_html=True)
+                  if guide_students.empty:
+                      st.info(f"No students mapped to Guide ERP ID **{active_guide_erp}**.")
+                  else:
+                      rev_filter = st.radio(
+                          "Select Review",
+                          ["All Reviews"] + REVIEW_OPTIONS,
+                          horizontal=True,
+                          key=f"g_comments_rev_filter_{active_guide_erp}",
+                      )
+                      reviews_to_show = REVIEW_OPTIONS if rev_filter == "All Reviews" else [rev_filter]
+
+                      my_regs = set(guide_students["Reg_No"].astype(str).str.strip().str.upper().tolist())
+                      stu_meta_map = {}
+                      for _, srow in guide_students.iterrows():
+                          rkey = str(srow["Reg_No"]).strip().upper()
+                          stu_meta_map[rkey] = {
+                              "Student_Name": str(srow.get("Student_Name", "")).strip(),
+                              "Project_Title": str(srow.get("Project_Title", "")).strip(),
+                              "Panel_No": norm_panel(srow.get("Panel_No", "")),
+                              "Project_Type": normalize_project_type(srow.get("Project_Type", TYPE_INHOUSE)),
+                          }
+
+                      comment_rows = []
+                      for rname in reviews_to_show:
+                          rmarks = db.read_marks(is_guide=False, review_name=rname)
+                          marks_by_reg = {}
+                          if not rmarks.empty:
+                              for _, mrow in rmarks.iterrows():
+                                  mr = str(mrow.get("Reg_No", "")).strip().upper()
+                                  if mr in my_regs:
+                                      marks_by_reg[mr] = mrow.to_dict()
+
+                          for reg_no in sorted(my_regs):
+                              meta = stu_meta_map[reg_no]
+                              mrow = marks_by_reg.get(reg_no, {})
+                              comment_rows.append(
+                                  {
+                                      "Review": rname,
+                                      "Reg_No": reg_no,
+                                      "Student_Name": meta["Student_Name"],
+                                      "Panel_No": meta["Panel_No"],
+                                      "Project_Type": meta["Project_Type"],
+                                      "Project_Title": meta["Project_Title"],
+                                      "Status": str(mrow.get("Status", "PENDING")).strip() if mrow else "PENDING",
+                                      "Remarks": str(mrow.get("Remarks", "")).strip() if mrow else "",
+                                  }
+                              )
+
+                      comments_df = pd.DataFrame(comment_rows)
+                      if comments_df.empty:
+                          st.info("No review comments found.")
+                      else:
+                          st.dataframe(comments_df, use_container_width=True, hide_index=True)
+                          csv_bytes = comments_df.to_csv(index=False).encode("utf-8")
+                          st.download_button(
+                              "⬇️ Download Review Comments (.csv)",
+                              data=csv_bytes,
+                              file_name=f"VIT_SCORE_Review_Comments_ERP_{active_guide_erp}.csv",
+                              mime="text/csv",
+                              key=f"dl_g_comments_{active_guide_erp}",
+                          )
+
+          except Exception as e:
+              st.error(f"Database error: {e}")
 
   # ---------------------------------------------------------
 # 7. TAB 3: ADMIN SETUP, REVIEW SWITCHER, EMAILS & 4-MARK EXPORT
@@ -3011,123 +3236,6 @@ if tab_admin is not None:
                           st.dataframe(summary_df, use_container_width=True, hide_index=True)
                   except Exception:
                       st.info("Consolidated 4-mark view will appear automatically once `guide_criteria` is uploaded.")
-
-                  # --- ADMIN-ONLY: GROUP & EMAIL PANEL REMARKS TO GUIDES ---
-                  st.markdown(
-                      '<div class="section-card"><h3>📧 Email Grouped Panel Remarks to Guides (Admin Only)</h3></div>',
-                      unsafe_allow_html=True,
-                  )
-
-                  email_review = st.selectbox(
-                      "Select Review to Email Remarks From",
-                      options=REVIEW_OPTIONS,
-                      index=REVIEW_OPTIONS.index(active_review_global) if active_review_global in REVIEW_OPTIONS else 0,
-                      key="admin_email_review_select",
-                  )
-
-                  marks_for_email = db.read_marks(is_guide=False, review_name=email_review)
-                  guides_for_email = db.read_guides()
-
-                  if marks_for_email.empty:
-                      st.info(f"No panel marks/remarks saved yet for {email_review}.")
-                  elif students_master.empty or guides_for_email.empty:
-                      st.warning("Students or Guides master data is missing in Supabase.")
-                  else:
-                      guides_tmp = guides_for_email.copy()
-                      guides_tmp["ERP_Norm"] = guides_tmp["Guide_ERP"].apply(norm_erp)
-                      guide_email_map = dict(zip(guides_tmp["ERP_Norm"], guides_tmp["Guide_Email"].astype(str).str.strip()))
-                      guide_name_map = dict(zip(guides_tmp["ERP_Norm"], guides_tmp["Guide_Name"].astype(str).str.strip()))
-
-                      stu_tmp = students_master.copy()
-                      stu_tmp["Reg_Norm"] = stu_tmp["Reg_No"].astype(str).str.strip().str.upper()
-                      stu_tmp["ERP_Norm"] = stu_tmp.apply(
-                          lambda r: norm_erp(r.get("Guide_ERP", "")) or extract_erp_from_guide_text(r.get("Guide_Name", "")),
-                          axis=1,
-                      )
-                      stu_meta = stu_tmp[["Reg_Norm", "Project_Title", "ERP_Norm"]].drop_duplicates(subset=["Reg_Norm"])
-
-                      merged = marks_for_email.copy()
-                      merged["Reg_Norm"] = merged["Reg_No"].astype(str).str.strip().str.upper()
-                      merged = merged.merge(stu_meta, on="Reg_Norm", how="left")
-                      merged = merged[merged["ERP_Norm"].fillna("").str.strip() != ""]
-
-                      if merged.empty:
-                          st.warning("No remarks could be matched to a Guide ERP ID.")
-                      else:
-                          grouped = list(merged.groupby("ERP_Norm"))
-                          st.caption(f"Ready to email **{len(grouped)}** guide(s) for **{email_review}**.")
-
-                          if st.button(
-                              f"📨 Send {email_review} Remarks to ALL Guides ({len(grouped)})",
-                              type="primary",
-                              key="admin_send_all_guides",
-                          ):
-                              sent_count, skipped = 0, []
-                              with st.spinner("Sending grouped emails to guides..."):
-                                  for g_erp, g_df in grouped:
-                                      g_email = guide_email_map.get(g_erp, "")
-                                      g_name = guide_name_map.get(g_erp, "")
-                                      if not g_email or "@" not in g_email:
-                                          skipped.append(f"{g_erp} (no valid email)")
-                                          continue
-                                      try:
-                                          send_guide_remarks_email(
-                                              guide_email=g_email,
-                                              guide_name=g_name,
-                                              guide_erp=g_erp,
-                                              review_name=email_review,
-                                              student_rows=g_df.to_dict("records"),
-                                          )
-                                          sent_count += 1
-                                      except Exception as mail_err:
-                                          skipped.append(f"{g_erp} ({mail_err})")
-                              db.append_audit(
-                                  "GUIDE_REMARKS_EMAILED_ALL",
-                                  admin_actor,
-                                  "",
-                                  "",
-                                  f"Review={email_review}; Sent={sent_count}; Skipped={len(skipped)}",
-                              )
-                              st.success(f"✅ Sent emails to {sent_count} guide(s).")
-                              if skipped:
-                                  st.warning("Skipped / Failed:\n- " + "\n- ".join(skipped))
-
-                          for g_erp, g_df in grouped:
-                              g_email = guide_email_map.get(g_erp, "")
-                              g_name = guide_name_map.get(g_erp, "") or f"ERP {g_erp}"
-                              with st.expander(f"{g_name} (ERP: {g_erp}) — {len(g_df)} student(s) • {g_email or 'No Email'}"):
-                                  st.dataframe(
-                                      g_df[[c for c in ["Reg_No", "Student_Name", "Panel_No", "Project_Type", "Status", "Remarks"] if c in g_df.columns]],
-                                      use_container_width=True,
-                                      hide_index=True,
-                                  )
-                                  target_email = st.text_input(
-                                      "Guide Email",
-                                      value=g_email,
-                                      key=f"adm_gemail_{email_review}_{g_erp}",
-                                  ).strip()
-                                  if st.button(f"Send Email to {g_name}", key=f"adm_gsend_{email_review}_{g_erp}"):
-                                      if not target_email or "@" not in target_email:
-                                          st.error("Enter a valid email address.")
-                                      else:
-                                          try:
-                                              send_guide_remarks_email(
-                                                  guide_email=target_email,
-                                                  guide_name=g_name,
-                                                  guide_erp=g_erp,
-                                                  review_name=email_review,
-                                                  student_rows=g_df.to_dict("records"),
-                                              )
-                                              db.append_audit(
-                                                  "GUIDE_REMARKS_EMAILED",
-                                                  admin_actor,
-                                                  "",
-                                                  g_erp,
-                                                  f"Review={email_review}; To={target_email}",
-                                              )
-                                              st.success(f"✅ Sent {email_review} remarks to {target_email}!")
-                                          except Exception as mail_err:
-                                              st.error(f"Failed to send email: {mail_err}")
 
                   # --- UNLOCK CONTROLS ---
                   if not submitted_df.empty:
