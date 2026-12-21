@@ -1,9 +1,10 @@
-"""VIT SCORE unified Streamlit portal — single banner, high contrast, real logo.
+"""VIT SCORE unified Streamlit portal — single banner, reliable logo, high contrast.
 
 Run with: streamlit run app.py
 The two application modules remain separate pages and retain separate data stores.
 """
 import base64
+import mimetypes
 from pathlib import Path
 import streamlit as st
 
@@ -14,20 +15,35 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+st.session_state["_unified_banner_active"] = True
 
-def _load_logo_data_uri() -> str:
-    """Load the official VIT logo from assets/ or cwd as a data URI."""
+
+def _find_logo_path() -> Path | None:
+    """Locate the official VIT logo file across common project paths."""
     for candidate in (
         Path("assets/logo_2.jpg"),
         Path("assets/logo.jpg"),
+        Path("assets/logo_2.png"),
+        Path("assets/logo.png"),
         Path("logo_2.jpg"),
         Path("logo.jpg"),
     ):
-        if candidate.exists():
-            encoded = base64.b64encode(candidate.read_bytes()).decode("utf-8")
-            return f"data:image/jpeg;base64,{encoded}"
-    return ""
+        if candidate.exists() and candidate.stat().st_size > 0:
+            return candidate
+    return None
 
+
+def _load_logo_data_uri(logo_path: Path | None) -> str:
+    """Return a data URI for optional CSS/HTML use."""
+    if logo_path is None:
+        return ""
+    mime = mimetypes.guess_type(logo_path.name)[0] or "image/jpeg"
+    encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
+
+
+logo_path = _find_logo_path()
+_ = _load_logo_data_uri(logo_path)
 
 st.markdown(
     """
@@ -121,18 +137,17 @@ st.markdown(
         box-shadow: 0 6px 18px rgba(9, 13, 30, 0.45);
     }
 
-    /* Single high-contrast aurora banner */
-    .vit-banner {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 1.25rem;
-        padding: 1.2rem 1.6rem;
-        border-radius: 22px;
-        margin-bottom: 1.15rem;
+    /* Single aurora banner container via Streamlit vertical block marker */
+    .vit-banner-anchor {
+        display: none;
+    }
+    [data-testid="stVerticalBlock"]:has(.vit-banner-anchor) {
         background: linear-gradient(125deg, #090f24 0%, #1d4ed8 38%, #7c3aed 72%, #be185d 100%);
         background-size: 200% 200%;
         animation: auroraFlow 14s ease infinite;
+        border-radius: 22px;
+        padding: 1.15rem 1.5rem;
+        margin-bottom: 1.15rem;
         box-shadow: 0 16px 36px rgba(15, 23, 42, 0.22);
         border: 1px solid rgba(255, 255, 255, 0.3);
     }
@@ -141,37 +156,22 @@ st.markdown(
         50%  { background-position: 100% 50%; }
         100% { background-position: 0% 50%; }
     }
-    .vit-banner, .vit-banner h1, .vit-banner p, .vit-banner div {
-        color: #ffffff !important;
-    }
-    .vit-banner-left {
-        display: flex;
-        align-items: center;
-        gap: 1.1rem;
-        min-width: 0;
-    }
-    .vit-logo-img {
-        height: 72px;
-        max-width: 220px;
-        object-fit: contain;
+    .vit-logo-card {
         background: #ffffff;
         border-radius: 16px;
         padding: 8px 12px;
-        flex-shrink: 0;
         box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
-    }
-    .vit-logo-fallback {
-        width: 72px;
-        height: 72px;
-        border-radius: 16px;
-        background: #ffffff;
-        color: #0f172a !important;
-        font-weight: 800;
-        font-size: 1.35rem;
         display: flex;
         align-items: center;
         justify-content: center;
-        flex-shrink: 0;
+        min-height: 76px;
+    }
+    .vit-logo-card [data-testid="stImage"],
+    .vit-logo-card img {
+        max-height: 68px !important;
+        width: auto !important;
+        object-fit: contain !important;
+        margin: 0 auto !important;
     }
     .vit-kicker {
         display: inline-block;
@@ -180,6 +180,7 @@ st.markdown(
         letter-spacing: 0.1em;
         text-transform: uppercase;
         color: #67e8f9 !important;
+        -webkit-text-fill-color: #67e8f9 !important;
         background: rgba(9, 13, 30, 0.72);
         border: 1px solid rgba(103, 232, 249, 0.45);
         padding: 0.18rem 0.65rem;
@@ -191,6 +192,8 @@ st.markdown(
         font-size: 1.9rem;
         font-weight: 800;
         line-height: 1.12;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
         letter-spacing: -0.02em;
         text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
     }
@@ -199,15 +202,18 @@ st.markdown(
         font-size: 0.92rem;
         font-weight: 500;
         color: #f1f5f9 !important;
+        -webkit-text-fill-color: #f1f5f9 !important;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
     .vit-status-pill {
-        flex-shrink: 0;
+        display: inline-block;
         white-space: nowrap;
         font-size: 0.84rem;
         font-weight: 600;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
         background: rgba(9, 13, 30, 0.85);
         border: 1px solid rgba(255, 255, 255, 0.32);
         padding: 0.65rem 1.05rem;
@@ -215,6 +221,7 @@ st.markdown(
     }
     .vit-status-pill .gold {
         color: #fde047 !important;
+        -webkit-text-fill-color: #fde047 !important;
         font-weight: 700;
     }
 
@@ -234,42 +241,47 @@ st.markdown(
         background: linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #db2777 100%) !important;
         box-shadow: 0 8px 20px rgba(124, 58, 237, 0.25);
     }
-
-    @media (max-width: 960px) {
-        .vit-banner { flex-direction: column; align-items: flex-start; }
-        .vit-sub { white-space: normal; }
-        .vit-status-pill { white-space: normal; border-radius: 14px; }
-    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-logo_uri = _load_logo_data_uri()
-logo_html = (
-    f'<img src="{logo_uri}" alt="VIT Logo" class="vit-logo-img" />'
-    if logo_uri
-    else '<div class="vit-logo-fallback">VIT</div>'
-)
+with st.container():
+    st.markdown('<span class="vit-banner-anchor"></span>', unsafe_allow_html=True)
+    col_logo, col_title, col_status = st.columns([1.8, 6.2, 2.5], vertical_alignment="center")
 
-st.markdown(
-    f"""
-    <div class="vit-banner">
-      <div class="vit-banner-left">
-        {logo_html}
-        <div>
-          <div class="vit-kicker">Ambient Academic Suite</div>
-          <h1 class="vit-title">VIT SCORE</h1>
-          <p class="vit-sub">School of Computer Science &amp; Engineering &amp; Information Systems &bull; Project Portal</p>
-        </div>
-      </div>
-      <div class="vit-status-pill">
-        Active Review: <span class="gold">Review-1</span> &bull; Guide: <span class="gold">Open</span>
-      </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+    with col_logo:
+        st.markdown('<div class="vit-logo-card">', unsafe_allow_html=True)
+        if logo_path is not None:
+            st.image(str(logo_path), use_container_width=True)
+        else:
+            st.markdown(
+                '<div style="font-weight:800;font-size:1.35rem;color:#0f172a;">VIT</div>',
+                unsafe_allow_html=True,
+            )
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with col_title:
+        st.markdown(
+            """
+            <div class="vit-kicker">Ambient Academic Suite</div>
+            <h1 class="vit-title">VIT SCORE</h1>
+            <p class="vit-sub">School of Computer Science &amp; Engineering &amp; Information Systems &bull; Project Portal</p>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with col_status:
+        st.markdown(
+            """
+            <div style="text-align:right;">
+              <div class="vit-status-pill">
+                Active Review: <span class="gold">Review-1</span> &bull; Guide: <span class="gold">Open</span>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 student_page = st.Page(
     "student_submission_portal.py",
