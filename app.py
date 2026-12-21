@@ -25,6 +25,7 @@ import time
 import secrets
 import smtplib
 import hashlib
+import math
 import threading
 from email.message import EmailMessage
 from datetime import datetime
@@ -44,6 +45,7 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
+# Optional scheduler backends: the portal remains usable if these modules are unavailable.
 try:
     import review_scheduler_backend as review_sched
     import fat_scheduler_backend as fat_sched
@@ -71,6 +73,7 @@ class _StreamlitSchedulerAdapter:
 
 
 def _scheduler_upload_path(uploaded, prefix):
+    """Save an uploaded Streamlit file to a temporary path for the scheduler backend."""
     if uploaded is None:
         return None
     root = st.session_state.setdefault('_scheduler_upload_dir', tempfile.mkdtemp(prefix='vit_scheduler_uploads_'))
@@ -82,6 +85,7 @@ def _scheduler_upload_path(uploaded, prefix):
 
 
 def _scheduler_download_bundle(output_dir, title, key_prefix):
+    """Package generated scheduler reports into a ZIP and expose individual downloads."""
     files = [p for p in Path(output_dir).glob('*') if p.is_file()]
     if not files:
         st.warning('The scheduler did not create output files. Review the processing log below.')
@@ -107,6 +111,7 @@ def _scheduler_download_bundle(output_dir, title, key_prefix):
 
 
 def _show_scheduler_result(adapter, output_dir, title, key_prefix):
+    """Display scheduler logs, a panel preview, and report downloads when all outputs exist."""
     if adapter.logs:
         st.text_area('Processing log', '\n'.join(adapter.logs), height=220, key=f'{key_prefix}_log')
     if adapter.latest_panels:
@@ -131,6 +136,7 @@ def _show_scheduler_result(adapter, output_dir, title, key_prefix):
 
 
 def _render_review_scheduler():
+    """Render the Review 1/Review 2 scheduler form and run the selected review workflow."""
     if review_sched is None:
         st.error(f'Could not load Review 1 & 2 scheduler backend: {_scheduler_import_error_text}')
         return
@@ -172,8 +178,12 @@ def _render_review_scheduler():
             adapter.logo_file_path = paths['logo']
             adapter.room_file_path = paths['rooms']
             adapter.prog_sched_file_path = paths['schedule']
-            with st.spinner('Generating panel allocation and reports...'):
-                review_sched.run_pipeline(adapter, semester.strip(), exam_title.strip(), mode)
+            try:
+                with st.spinner('Generating panel allocation and reports...'):
+                    review_sched.run_pipeline(adapter, semester.strip(), exam_title.strip(), mode)
+            except Exception as exc:
+                adapter.logs.append(f"ERROR: Scheduler failed: {type(exc).__name__}: {exc}")
+                st.error("Review scheduler failed. Check the processing log for details.")
             st.session_state[f'_review_scheduler_result_{stage_key}'] = (adapter, output_dir)
     result_key = f'_review_scheduler_result_{stage_key}'
     if st.session_state.get(result_key):
@@ -182,6 +192,7 @@ def _render_review_scheduler():
 
 
 def _render_fat_scheduler():
+    """Render the FAT scheduler, validate examiner availability, and generate FAT reports."""
     if fat_sched is None:
         st.error(f'Could not load FAT scheduler backend: {_scheduler_import_error_text}')
         return
@@ -234,8 +245,12 @@ def _render_fat_scheduler():
                 adapter.sub_file_path, adapter.fac_file_path = paths['sub'], paths['fac']
                 adapter.logo_file_path, adapter.room_file_path = paths['logo'], paths['rooms']
                 adapter.prog_sched_file_path = paths['schedule']
-                with st.spinner('Generating FAT panel allocation and reports...'):
-                    fat_sched.run_pipeline(adapter, semester.strip(), exam_title.strip() or 'FAT')
+                try:
+                    with st.spinner('Generating FAT panel allocation and reports...'):
+                        fat_sched.run_pipeline(adapter, semester.strip(), exam_title.strip() or 'FAT')
+                except Exception as exc:
+                    adapter.logs.append(f"ERROR: FAT scheduler failed: {type(exc).__name__}: {exc}")
+                    st.error("FAT scheduler failed. Check the processing log for details.")
                 st.session_state['_fat_scheduler_result'] = (adapter, output_dir)
         else:
             st.error('The pre-allocation check indicates insufficient external examiner availability. Update the faculty/schedule inputs before generating.')
@@ -249,6 +264,7 @@ except Exception:
     genai = None
 
 
+# Optional Gemini integration used only to polish faculty/guide remarks.
 def polish_remarks_with_ai(raw_text: str) -> tuple[str, str | None]:
     """Polish short faculty remarks into a clean academic sentence using Gemini API.
 
@@ -283,6 +299,7 @@ def polish_remarks_with_ai(raw_text: str) -> tuple[str, str | None]:
 # ---------------------------------------------------------
 # 1. PAGE CONFIG & VIBRANT COLORFUL HIGH-CONTRAST CSS
 # ---------------------------------------------------------
+# Streamlit page setup and the shared visual theme for the complete portal.
 st.set_page_config(
     page_title="VIT SCORE — Project Review Evaluation Portal",
     page_icon="🎓",
@@ -966,15 +983,19 @@ ADMIN_MAX_ATTEMPTS = 5
 ADMIN_LOCKOUT_SECONDS = 300
 
 
+# Shared text, rubric-label, and authentication helpers.
 def esc(value) -> str:
+    """HTML-escape a value before inserting it into HTML rendered by Streamlit."""
     return html.escape(str(value or ""), quote=True)
 
 
 def clean_header_text(text: str) -> str:
+    """Normalize whitespace in a heading or extracted PDF text fragment."""
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
 def norm_col_key(col_name: str) -> str:
+    """Normalize a column label for case-insensitive matching."""
     return re.sub(r"\s+", " ", str(col_name or "")).strip().lower()
 
 
@@ -1004,8 +1025,15 @@ def get_criterion_icon(criterion_name: str) -> str:
     return "📌"
 
 
+# Authentication state is cached at server scope so OTP limits survive Streamlit reruns.
 @st.cache_resource
 def _get_server_runtime():
+    """Return shared in-process authentication state protected by a thread lock.
+
+    This state is shared by sessions in one Python process. For multi-instance
+    deployments, use a shared store (for example Redis) so rate limits and OTPs
+    are consistent across workers.
+    """
     return {
         "auth_lock": threading.Lock(),
         "otps": {},
@@ -1015,7 +1043,25 @@ def _get_server_runtime():
     }
 
 
+def _purge_auth_state_locked(runtime, now: float) -> None:
+    """Remove expired OTPs and stale rate-limit/lockout entries while locked."""
+    for key, entry in list(runtime["otps"].items()):
+        if now > entry.get("expires_at", 0):
+            runtime["otps"].pop(key, None)
+    for key, timestamps in list(runtime["otp_sends"].items()):
+        fresh = [stamp for stamp in timestamps if now - stamp < OTP_WINDOW_SECONDS]
+        if fresh:
+            runtime["otp_sends"][key] = fresh
+        else:
+            runtime["otp_sends"].pop(key, None)
+    for key, record in list(runtime["admin_fails"].items()):
+        last_failure = record.get("updated_at", record.get("lock_until", now))
+        if now - last_failure > ADMIN_LOCKOUT_SECONDS:
+            runtime["admin_fails"].pop(key, None)
+
+
 def _get_hmac_key() -> bytes:
+    """Choose the configured OTP signing key, deriving a fallback when necessary."""
     explicit = str(st.secrets.get("OTP_SECRET", "")).strip()
     if explicit:
         return explicit.encode("utf-8")
@@ -1026,14 +1072,17 @@ def _get_hmac_key() -> bytes:
 
 
 def hmac_otp(otp: str, scope_id: str, identifier: str) -> str:
+    """Create a keyed digest for an OTP without storing the plain OTP value."""
     msg = f"{scope_id}:{identifier}:{otp}".encode("utf-8")
     return hmac.new(_get_hmac_key(), msg, hashlib.sha256).hexdigest()
 
 
 def check_and_record_otp_send(scope_key: str) -> tuple[bool, str]:
+    """Enforce the OTP resend cooldown and rolling request limit for one identity."""
     rt = _get_server_runtime()
     now = time.time()
     with rt["auth_lock"]:
+        _purge_auth_state_locked(rt, now)
         timestamps = [t for t in rt["otp_sends"].get(scope_key, []) if now - t < OTP_WINDOW_SECONDS]
         if timestamps and (now - timestamps[-1]) < OTP_COOLDOWN_SECONDS:
             wait_s = int(OTP_COOLDOWN_SECONDS - (now - timestamps[-1])) + 1
@@ -1049,9 +1098,11 @@ def check_and_record_otp_send(scope_key: str) -> tuple[bool, str]:
 
 
 def store_server_otp(scope_key: str, otp_digest: str):
+    """Store an OTP digest with its expiry time and failed-attempt counter."""
     rt = _get_server_runtime()
     now = time.time()
     with rt["auth_lock"]:
+        _purge_auth_state_locked(rt, now)
         rt["otps"][scope_key] = {
             "digest": otp_digest,
             "expires_at": now + OTP_TTL_SECONDS,
@@ -1060,9 +1111,11 @@ def store_server_otp(scope_key: str, otp_digest: str):
 
 
 def verify_server_otp(scope_key: str, candidate_digest: str) -> tuple[bool, str]:
+    """Check an OTP digest, enforce expiry/attempt limits, and consume a successful OTP."""
     rt = _get_server_runtime()
     now = time.time()
     with rt["auth_lock"]:
+        _purge_auth_state_locked(rt, now)
         entry = rt["otps"].get(scope_key)
         if not entry:
             return False, "No active OTP found (it may have expired or already been used). Please request a new OTP."
@@ -1084,10 +1137,12 @@ def verify_server_otp(scope_key: str, candidate_digest: str) -> tuple[bool, str]
 
 
 def check_admin_lockout(username: str) -> tuple[bool, str]:
+    """Check whether an administrator username is temporarily locked out."""
     rt = _get_server_runtime()
     now = time.time()
     key = (username or "__default__").strip().lower()
     with rt["auth_lock"]:
+        _purge_auth_state_locked(rt, now)
         rec = rt["admin_fails"].get(key)
         if not rec:
             return False, ""
@@ -1100,12 +1155,15 @@ def check_admin_lockout(username: str) -> tuple[bool, str]:
 
 
 def record_admin_failure(username: str) -> int:
+    """Record a failed administrator login and start a lockout at the threshold."""
     rt = _get_server_runtime()
     now = time.time()
     key = (username or "__default__").strip().lower()
     with rt["auth_lock"]:
+        _purge_auth_state_locked(rt, now)
         rec = rt["admin_fails"].get(key, {"count": 0, "lock_until": 0.0})
         rec["count"] += 1
+        rec["updated_at"] = now
         if rec["count"] >= ADMIN_MAX_ATTEMPTS:
             rec["lock_until"] = now + ADMIN_LOCKOUT_SECONDS
         rt["admin_fails"][key] = rec
@@ -1113,13 +1171,16 @@ def record_admin_failure(username: str) -> int:
 
 
 def clear_admin_failures(username: str):
+    """Clear failed-login counters after a successful administrator login."""
     rt = _get_server_runtime()
     key = (username or "__default__").strip().lower()
     with rt["auth_lock"]:
         rt["admin_fails"].pop(key, None)
 
 
+# Email delivery and Excel backup utilities.
 def _send_smtp_message(msg: EmailMessage):
+    """Send an email through configured SMTP, using SSL fallback when appropriate."""
     smtp_server = str(st.secrets.get("SMTP_SERVER", "smtp.gmail.com")).strip()
     smtp_port = int(st.secrets.get("SMTP_PORT", 587))
     sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
@@ -1151,6 +1212,7 @@ def _send_smtp_message(msg: EmailMessage):
 
 
 def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
+    """Build and send the one-time-password verification email."""
     sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
     msg = EmailMessage()
     msg["Subject"] = f"VIT SCORE OTP: {otp_code} ({context_label} Verification)"
@@ -1205,7 +1267,9 @@ def make_backup_workbook() -> bytes:
 # ---------------------------------------------------------
 # 3. NORMALIZATION, ERP ID EXTRACTION, PDF & CRITERIA PARSERS
 # ---------------------------------------------------------
+# Input normalization helpers used by the PDF, Excel, and login workflows.
 def extract_username(email_or_text):
+    """Extract and normalize the username portion of an email address or login text."""
     text = str(email_or_text).replace("'", "").replace('"', "").strip().lower()
     if "@" in text:
         return re.sub(r"[^a-z0-9._-]", "", text.split("@")[0])
@@ -1213,6 +1277,7 @@ def extract_username(email_or_text):
 
 
 def norm_panel(val):
+    """Normalize panel identifiers so values such as P01 and 1 can be compared."""
     s = str(val).replace("'", "").replace('"', "").strip().upper()
     s = re.sub(r"\.0+$", "", s)
     s = re.sub(r"[^A-Z0-9]", "", s)
@@ -1222,6 +1287,7 @@ def norm_panel(val):
 
 
 def norm_erp(val) -> str:
+    """Normalize an ERP identifier while preserving meaningful alphanumeric characters."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return ""
     s = str(val).replace("'", "").replace('"', "").strip().upper()
@@ -1233,6 +1299,7 @@ def norm_erp(val) -> str:
 
 
 def extract_erp_from_guide_text(guide_text: str) -> str:
+    """Find a guide ERP identifier in labelled, parenthesized, or numeric text."""
     text = str(guide_text or "").strip()
     if not text:
         return ""
@@ -1249,6 +1316,7 @@ def extract_erp_from_guide_text(guide_text: str) -> str:
 
 
 def normalize_project_type(val) -> str:
+    """Map common project-type labels to the portal standard values."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return TYPE_INHOUSE
     s = str(val).strip()
@@ -1265,6 +1333,7 @@ def normalize_project_type(val) -> str:
 
 
 def detect_project_type_in_text(text: str):
+    """Detect whether a text fragment identifies an in-house or off-campus project."""
     norm = re.sub(r"[^a-z]", "", str(text).lower())
     if "offcampus" in norm or "offcampusinternship" in norm or "internship" in norm:
         return TYPE_OFFCAMPUS
@@ -1274,6 +1343,7 @@ def detect_project_type_in_text(text: str):
 
 
 def _extract_venue_and_slot(text: str) -> tuple[str, str]:
+    """Extract room/venue and session-time details from schedule text."""
     venue = ""
     slot = ""
     vm = re.search(r"\b(?:Venue|Room(?:\s*No\.?)?|Hall|Cabin|Location)\s*[:\-]\s*([^|\n;,]+)", text, re.IGNORECASE)
@@ -1294,7 +1364,9 @@ def _extract_venue_and_slot(text: str) -> tuple[str, str]:
     return venue, slot
 
 
+# Panel schedule PDF parser: extracts panel metadata and student roster entries.
 def parse_schedule_pdf(pdf_bytes):
+    """Read a panel schedule PDF and derive panel, student, project-type, venue, and slot records."""
     panels_dict = {}
     students_rows = []
     current_panel = "1"
@@ -1309,6 +1381,7 @@ def parse_schedule_pdf(pdf_bytes):
     panel_pattern = re.compile(r"\b(?:PANEL\s*(?:NO\.?|NUMBER|:|-)?|P-)\s*0*(\d+[A-Z0-9_-]*)\b", re.IGNORECASE)
 
     def _ensure_panel_entry(p_no, inc_name="", inc_email="", venue="", slot=""):
+        """Create or enrich one panel record without overwriting details already found."""
         if p_no not in panels_dict:
             panels_dict[p_no] = {
                 "Panel_No": p_no,
@@ -1430,7 +1503,9 @@ def parse_schedule_pdf(pdf_bytes):
     return panels_df, students_df
 
 
+# Rubric criteria loading, filtering, previous-score lookup, and mark validation.
 def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: str) -> list[dict]:
+    """Convert one criteria worksheet into normalized rubric records."""
     raw = raw.dropna(how="all").reset_index(drop=True)
     if raw.empty:
         return []
@@ -1447,8 +1522,10 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
             mval = float(r[max_col]) if max_col is not None and pd.notna(r[max_col]) else 10.0
         except Exception:
             mval = 10.0
-        if mval <= 0:
-            raise ValueError(f"Max_Marks must be > 0 for criterion '{cname}' in '{project_type}'.")
+        if not math.isfinite(mval) or mval <= 0:
+            raise ValueError(f"Max_Marks must be a finite number greater than 0 for criterion '{cname}' in '{project_type}'.")
+        if any(norm_col_key(existing["Criterion_Name"]) == norm_col_key(cname) for existing in rows):
+            raise ValueError(f"Duplicate criterion name '{cname}' in '{project_type}'. Criterion names must be unique.")
         rows.append(
             {
                 "Project_Type": project_type,
@@ -1462,6 +1539,7 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
 
 
 def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Read the supported criteria worksheets and build panel and guide rubric dataframes."""
     name = uploaded_file.name.lower()
     if name.endswith(".csv"):
         raise ValueError("Please upload an Excel (.xlsx / .xls) Criteria file.")
@@ -1496,6 +1574,8 @@ def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
     panel_rows = []
     panel_rows.extend(_parse_single_criteria_df(pd.read_excel(xls, sheet_name=panel_sheets[TYPE_INHOUSE]), TYPE_INHOUSE, "IH_C"))
     panel_rows.extend(_parse_single_criteria_df(pd.read_excel(xls, sheet_name=panel_sheets[TYPE_OFFCAMPUS]), TYPE_OFFCAMPUS, "OC_C"))
+    if not panel_rows:
+        raise ValueError("The criteria workbook contains no valid panel criteria rows.")
 
     guide_rows = []
     if single_guide_sheet is not None:
@@ -1508,12 +1588,15 @@ def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
         g_oc_sheet = guide_sheets.get(TYPE_OFFCAMPUS, panel_sheets[TYPE_OFFCAMPUS])
         guide_rows.extend(_parse_single_criteria_df(pd.read_excel(xls, sheet_name=g_ih_sheet), TYPE_INHOUSE, "GIH_C"))
         guide_rows.extend(_parse_single_criteria_df(pd.read_excel(xls, sheet_name=g_oc_sheet), TYPE_OFFCAMPUS, "GOC_C"))
+    if not guide_rows:
+        raise ValueError("The criteria workbook contains no valid guide criteria rows.")
 
     cols = ["Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"]
     return pd.DataFrame(panel_rows, columns=cols), pd.DataFrame(guide_rows, columns=cols)
 
 
 def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.DataFrame:
+    """Select the rubric rows applicable to a requested project type."""
     if criteria_df.empty:
         return criteria_df
     target_type = normalize_project_type(project_type)
@@ -1530,6 +1613,7 @@ def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.Da
 
 
 def get_prev_score(prev_row: dict, criterion_name: str) -> float:
+    """Retrieve a previously saved score for a criterion, defaulting safely when absent."""
     if not prev_row:
         return 0.0
     raw = prev_row.get(criterion_name, None)
@@ -1540,12 +1624,14 @@ def get_prev_score(prev_row: dict, criterion_name: str) -> float:
                 raw = v
                 break
     try:
-        return float(raw) if raw not in (None, "", "AB") else 0.0
+        value = float(raw) if raw not in (None, "", "AB") else 0.0
+        return value if math.isfinite(value) else 0.0
     except Exception:
         return 0.0
 
 
 def is_valid_saved_record(row_dict: dict, max_possible: float) -> bool:
+    """Check whether a stored mark record has a valid status and score total."""
     if not row_dict:
         return False
     status = str(row_dict.get("Status", "")).strip().upper()
@@ -1557,7 +1643,7 @@ def is_valid_saved_record(row_dict: dict, max_possible: float) -> bool:
     if status == "PRESENT":
         try:
             tot = float(row_dict.get("Total_Marks", ""))
-            return 0.0 <= tot <= (max_possible + 1e-6)
+            return math.isfinite(tot) and 0.0 <= tot <= (max_possible + 1e-6)
         except Exception:
             return False
     return False
@@ -1566,6 +1652,7 @@ def is_valid_saved_record(row_dict: dict, max_possible: float) -> bool:
 def validate_and_compute_scores(
     crit_records: list[dict], raw_scores: dict[str, float], is_absent: bool
 ) -> tuple[dict, str | float, list[str]]:
+    """Validate criterion marks against limits and calculate the rounded total score."""
     final_scores = {}
     errors = []
     if is_absent:
@@ -1592,15 +1679,18 @@ def validate_and_compute_scores(
     return final_scores, round(computed_total, 2), errors
 
 
+# Session cleanup helpers used when panel or guide users log out or expire.
 def clear_panel_auth_state():
+    """Remove panel login and pending OTP values from Streamlit session state."""
     for k in [
-        "active_panel", "active_user", "panel_login_at",
+        "active_panel", "active_user", "active_panel_review", "panel_login_at",
         "otp_pending_panel", "otp_pending_user", "otp_pending_email", "otp_pending_scope",
     ]:
         st.session_state.pop(k, None)
 
 
 def clear_guide_auth_state():
+    """Remove guide login and pending OTP values from Streamlit session state."""
     for k in [
         "active_guide_erp", "active_guide_email", "active_guide_name", "guide_login_at",
         "guide_otp_pending_erp", "guide_otp_pending_email", "guide_otp_pending_name", "guide_otp_pending_scope",
@@ -1614,6 +1704,7 @@ def clear_guide_auth_state():
 active_review_global = db.get_active_review()
 guide_open_global = db.is_guide_entry_enabled()
 
+# Build the common portal header, read global review settings, and select the visible role tab.
 st.markdown(
     f"""
     <div class="vit-topbar">
@@ -1674,9 +1765,13 @@ else:
 # ---------------------------------------------------------
 if tab_panel is not None:
   with tab_panel:
-      if st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
+      if st.session_state.get("active_panel") and st.session_state.get("active_panel_review") != active_review_global:
+          clear_panel_auth_state()
+          st.warning("The active review has changed. Please verify your panel login again for the selected review.")
+      elif st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
           clear_panel_auth_state()
           st.warning("Panel session expired after 30 minutes. Please verify via OTP again.")
+# PANEL WORKFLOW: OTP login, roster loading, mark entry, validation, save, and panel locking.
 
       active_panel = st.session_state.get("active_panel", "")
       active_user = st.session_state.get("active_user", "")
@@ -1800,6 +1895,7 @@ if tab_panel is not None:
                       if ok:
                           st.session_state["active_panel"] = pending_panel
                           st.session_state["active_user"] = pending_user
+                          st.session_state["active_panel_review"] = active_review_global
                           st.session_state["panel_login_at"] = time.time()
                           for k in ["otp_pending_panel", "otp_pending_user", "otp_pending_email", "otp_pending_scope"]:
                               st.session_state.pop(k, None)
@@ -1993,10 +2089,12 @@ if tab_panel is not None:
                               )
                           cur_idx = filtered_regs.index(selected_reg)
                           def _go_prev(_k=sel_key, _regs=filtered_regs, _i=cur_idx):
+                              """Move the selected student to the previous item in the filtered roster."""
                               if _i > 0:
                                   st.session_state[_k] = _regs[_i - 1]
 
                           def _go_next(_k=sel_key, _regs=filtered_regs, _i=cur_idx):
+                              """Move the selected student to the next item in the filtered roster."""
                               if _i < len(_regs) - 1:
                                   st.session_state[_k] = _regs[_i + 1]
 
@@ -2237,6 +2335,7 @@ if tab_panel is not None:
   # ---------------------------------------------------------
 # 6. TAB 2: GUIDE PORTAL (MARK ENTRY + VIEW REVIEW COMMENTS)
 # ---------------------------------------------------------
+# GUIDE WORKFLOW: guide OTP login, guided-student mark entry, and panel-review comments.
 if tab_guide is not None:
   with tab_guide:
       if st.session_state.get("active_guide_erp") and time.time() - st.session_state.get("guide_login_at", time.time()) > 1800:
@@ -2549,10 +2648,12 @@ if tab_guide is not None:
                               g_cur_idx = g_filtered_regs.index(g_selected_reg)
 
                               def _g_go_prev(_k=g_sel_key, _regs=g_filtered_regs, _i=g_cur_idx):
+                                  """Move the guide portal selection to the previous guided student."""
                                   if _i > 0:
                                       st.session_state[_k] = _regs[_i - 1]
 
                               def _g_go_next(_k=g_sel_key, _regs=g_filtered_regs, _i=g_cur_idx):
+                                  """Move the guide portal selection to the next guided student."""
                                   if _i < len(_regs) - 1:
                                       st.session_state[_k] = _regs[_i + 1]
 
@@ -2863,6 +2964,7 @@ if tab_guide is not None:
   # ---------------------------------------------------------
 # 7. TAB 3: ADMIN SETUP, REVIEW SWITCHER, EMAILS & 4-MARK EXPORT
 # ---------------------------------------------------------
+# ADMIN WORKFLOW: administrator login, scheduling, review controls, imports, exports, and audit tools.
 if tab_admin is not None:
   with tab_admin:
       st.markdown('<div class="section-card"><h3>🔐 Administrator Authentication</h3></div>', unsafe_allow_html=True)
@@ -2917,6 +3019,7 @@ if tab_admin is not None:
               st.success("✅ Admin authenticated and connected to Supabase.")
 
               # --- ADMIN SCHEDULER WORKSPACE (separate from marks/database workflow) ---
+# Scheduler workspace has separate tabs so scheduler actions do not mix with mark evaluation.
               st.markdown('<div class="section-card"><h3>📅 Academic Scheduling Workspace</h3></div>', unsafe_allow_html=True)
               sched_review_tab, sched_fat_tab, mark_eval_tab = st.tabs([
                   "🗂️ Review 1 & 2 Scheduler",
@@ -2932,6 +3035,7 @@ if tab_admin is not None:
                   # Switching tabs keeps the other workspace's controls out of view.
 
                   # --- GLOBAL 4-MARK CONTROLS ---
+# Global evaluation settings: choose the active review and open/close guide entry.
                   st.markdown('<div class="section-card"><h3>🎛️ Global 4-Mark Evaluation Controls</h3></div>', unsafe_allow_html=True)
                   c_rev, c_guide = st.columns(2)
                   with c_rev:
@@ -2962,6 +3066,7 @@ if tab_admin is not None:
                               st.rerun()
 
                   # --- UPLOAD SCHEDULE & CRITERIA ---
+# Import workflow: upload schedule/rubric files, preview parsed data, then explicitly save to Supabase.
                   st.markdown(
                       f'<div class="section-card-amber"><h3>📂 Schedule &amp; Criteria Upload (Panel Rubric → {esc(active_review_global)})</h3></div>',
                       unsafe_allow_html=True,
@@ -2982,8 +3087,16 @@ if tab_admin is not None:
                       reset_btn = st.button("🗑️ Clear Marks & Locks", use_container_width=True)
 
                   if reset_btn:
-                      st.session_state["reset_confirmation_required"] = True
-                      st.session_state["reset_backup_bytes"] = make_backup_workbook()
+                      try:
+                          backup_bytes = make_backup_workbook()
+                          if not backup_bytes:
+                              raise RuntimeError("The backup workbook is empty.")
+                          st.session_state["reset_confirmation_required"] = True
+                          st.session_state["reset_backup_bytes"] = backup_bytes
+                      except Exception as backup_err:
+                          st.session_state.pop("reset_confirmation_required", None)
+                          st.session_state.pop("reset_backup_bytes", None)
+                          st.error(f"Backup could not be created. No data was cleared. Details: {backup_err}")
 
                   if st.session_state.get("reset_confirmation_required"):
                       st.error("DANGER: Clears marks & submission locks. Download backup first.")
@@ -3028,6 +3141,8 @@ if tab_admin is not None:
                                       parse_criteria_file(crit_file) if crit_file is not None else (None, None)
                                   )
                                   st.session_state["pending_upload_preview"] = {
+                                      "review_name": active_review_global,
+                                      "created_at": datetime.now().isoformat(timespec="seconds"),
                                       "panels_df": panels_df_p,
                                       "students_df": students_df_p,
                                       "panel_criteria_df": panel_criteria_p,
@@ -3039,6 +3154,14 @@ if tab_admin is not None:
 
                   preview_data = st.session_state.get("pending_upload_preview")
                   if preview_data:
+                      preview_review = preview_data.get("review_name", active_review_global)
+                      if preview_review != active_review_global:
+                          st.warning(
+                              f"This preview was created for {preview_review}, but the active review is now {active_review_global}. "
+                              "Discard this preview and parse the files again before saving."
+                          )
+                      else:
+                          st.caption(f"Preview prepared for {preview_review} on {preview_data.get('created_at', 'unknown time')}.")
                       if preview_data["panel_criteria_df"] is not None:
                           st.markdown(f"**Panel Criteria Preview ({active_review_global}):**")
                           st.dataframe(preview_data["panel_criteria_df"], use_container_width=True, hide_index=True)
@@ -3054,7 +3177,11 @@ if tab_admin is not None:
 
                       sv1, sv2 = st.columns([2, 1])
                       with sv1:
-                          if st.button("💾 Step 2: Confirm & Save to Supabase (Auto-Rebuilds SQL Views)", type="primary", use_container_width=True):
+                          if st.button(
+                              "💾 Step 2: Confirm & Save to Supabase (Auto-Rebuilds SQL Views)",
+                              type="primary", use_container_width=True,
+                              disabled=(preview_review != active_review_global),
+                          ):
                               if preview_data["panels_df"] is not None:
                                   db.replace_table_df("panels", preview_data["panels_df"])
                               if preview_data["students_df"] is not None:
@@ -3073,6 +3200,7 @@ if tab_admin is not None:
                               st.rerun()
 
                   # --- KPIs & CONSOLIDATED 4-MARK EXPORT ---
+# Reporting workflow: show live completion, pending submissions, consolidated marks, and unlock controls.
                   st.markdown('<div class="section-card-teal"><h3>📊 Master Exports &amp; Live Progress</h3></div>', unsafe_allow_html=True)
                   panels_df = db.read_panels()
                   students_master = db.read_students()
@@ -3130,6 +3258,7 @@ if tab_admin is not None:
                       )
                       if not pend_r.empty:
                           def _r_counts(p_no_raw, _marks=marks_r):
+                              """Summarize review completion counts for the current panel/admin report."""
                               p_norm = norm_panel(p_no_raw)
                               tot_s = (
                                   int((students_master["Panel_No"].apply(norm_panel) == p_norm).sum())
@@ -3173,6 +3302,7 @@ if tab_admin is not None:
                           )
 
                           def _g_counts(erp_raw):
+                              """Summarize guide evaluation completion counts for the current admin report."""
                               e_norm = norm_erp(erp_raw)
                               tot_s = int((stu_erp_series == e_norm).sum()) if not stu_erp_series.empty else 0
                               eval_s = (
@@ -3194,6 +3324,7 @@ if tab_admin is not None:
 
                   # Single Excel download containing all 4 pending lists
                   def _make_pending_excel(sheets_dict: dict[str, pd.DataFrame]) -> bytes:
+                      """Write the supplied pending-entry dataframes into one multi-sheet Excel workbook."""
                       buf = io.BytesIO()
                       with pd.ExcelWriter(buf, engine="openpyxl") as writer:
                           for sname, sdf in sheets_dict.items():
