@@ -142,9 +142,6 @@ def _render_review_scheduler():
         return
     st.markdown('#### Review 1 & Review 2 Panel Scheduler')
     stage = st.radio('Review stage', ['Review-1 — create new panels', 'Review-2 — reuse Review-1 panels'], horizontal=True, key='adm_review_stage')
-    # Stage-specific keys keep the Review-1 and Review-2 workbooks independent.
-    # The institution logo is common to both stages, so it deliberately uses
-    # one stable widget key and remains selected when the stage is switched.
     mode = 'Review-1' if stage.startswith('Review-1') else 'Review-2'
     stage_key = mode.lower().replace('-', '_')
     semester = st.text_input('Semester', key='adm_review_semester', placeholder='e.g. III Semester')
@@ -264,12 +261,8 @@ except Exception:
     genai = None
 
 
-# Optional Gemini integration used only to polish faculty/guide remarks.
 def polish_remarks_with_ai(raw_text: str) -> tuple[str, str | None]:
-    """Polish short faculty remarks into a clean academic sentence using Gemini API.
-
-    Returns (polished_text, warning_or_error_message_if_any).
-    """
+    """Polish short faculty remarks into a clean academic sentence using Gemini API."""
     text = str(raw_text or "").strip()
     if not text or text.lower() in {"absent", "ab", "na", "n/a"}:
         return text, None
@@ -299,7 +292,6 @@ def polish_remarks_with_ai(raw_text: str) -> tuple[str, str | None]:
 # ---------------------------------------------------------
 # 1. PAGE CONFIG & VIBRANT COLORFUL HIGH-CONTRAST CSS
 # ---------------------------------------------------------
-# Streamlit page setup and the shared visual theme for the complete portal.
 st.set_page_config(
     page_title="VIT SCORE — Project Review Evaluation Portal",
     page_icon="🎓",
@@ -361,51 +353,13 @@ st.markdown(
         box-shadow: 0 4px 12px rgba(11, 34, 85, 0.16);
         flex-shrink: 0;
     }
-    .vit-seal-top {
-        font-size: 0.50rem;
-        font-weight: 800;
-        color: #0b2255 !important;
-        letter-spacing: 0.5px;
-    }
-    .vit-seal-mid {
-        font-size: 1.05rem;
-        font-weight: 800;
-        color: #0b2255 !important;
-        line-height: 1.0;
-    }
-    .vit-brand-divider {
-        width: 2px;
-        height: 54px;
-        background: #94a3b8;
-        opacity: 0.5;
-    }
-    .vit-brand-logo {
-        font-family: Georgia, 'Times New Roman', serif !important;
-        font-size: 2.35rem;
-        font-weight: 800;
-        color: #0b2255 !important;
-        letter-spacing: 2px;
-        line-height: 1.0;
-    }
-    .vit-brand-logo sup {
-        font-size: 0.85rem;
-        color: #0b2255 !important;
-    }
-    .vit-brand-sub {
-        font-family: Georgia, 'Times New Roman', serif !important;
-        font-size: 0.96rem;
-        font-weight: 700;
-        color: #0b2255 !important;
-        line-height: 1.25;
-        margin-top: 2px;
-    }
-    .vit-brand-ugc {
-        font-family: Georgia, 'Times New Roman', serif !important;
-        font-size: 0.68rem;
-        font-style: italic;
-        font-weight: 600;
-        color: #334155 !important;
-    }
+    .vit-seal-top { font-size: 0.50rem; font-weight: 800; color: #0b2255 !important; letter-spacing: 0.5px; }
+    .vit-seal-mid { font-size: 1.05rem; font-weight: 800; color: #0b2255 !important; line-height: 1.0; }
+    .vit-brand-divider { width: 2px; height: 54px; background: #94a3b8; opacity: 0.5; }
+    .vit-brand-logo { font-family: Georgia, 'Times New Roman', serif !important; font-size: 2.35rem; font-weight: 800; color: #0b2255 !important; letter-spacing: 2px; line-height: 1.0; }
+    .vit-brand-logo sup { font-size: 0.85rem; color: #0b2255 !important; }
+    .vit-brand-sub { font-family: Georgia, 'Times New Roman', serif !important; font-size: 0.96rem; font-weight: 700; color: #0b2255 !important; line-height: 1.25; margin-top: 2px; }
+    .vit-brand-ugc { font-family: Georgia, 'Times New Roman', serif !important; font-size: 0.68rem; font-style: italic; font-weight: 600; color: #334155 !important; }
     .vit-topbar-pill {
         background: linear-gradient(90deg, #0b2255 0%, #163a8c 100%);
         border: 1.5px solid #93c5fd;
@@ -417,29 +371,9 @@ st.markdown(
         letter-spacing: 0.2px;
         box-shadow: 0 4px 14px rgba(11, 34, 85, 0.22);
     }
-    .vit-topbar-pill span {
-        color: #fde047 !important;
-    }
-    .auth-card-head-blue {
-        background: linear-gradient(90deg, #1d4ed8 0%, #2563eb 65%, #3b82f6 100%);
-        color: #ffffff !important;
-        padding: 12px 18px;
-        border-radius: 14px 14px 0 0;
-        font-weight: 700;
-        font-size: 0.96rem;
-        margin-bottom: -8px;
-        box-shadow: 0 4px 12px rgba(29, 78, 216, 0.18);
-    }
-    .auth-card-head-green {
-        background: linear-gradient(90deg, #15803d 0%, #16a34a 55%, #22c55e 100%);
-        color: #ffffff !important;
-        padding: 12px 18px;
-        border-radius: 14px 14px 0 0;
-        font-weight: 700;
-        font-size: 0.96rem;
-        margin-bottom: -8px;
-        box-shadow: 0 4px 12px rgba(22, 163, 74, 0.18);
-    }
+    .vit-topbar-pill span { color: #fde047 !important; }
+    .auth-card-head-blue { background: linear-gradient(90deg, #1d4ed8 0%, #2563eb 65%, #3b82f6 100%); color: #ffffff !important; padding: 12px 18px; border-radius: 14px 14px 0 0; font-weight: 700; font-size: 0.96rem; margin-bottom: -8px; box-shadow: 0 4px 12px rgba(29, 78, 216, 0.18); }
+    .auth-card-head-green { background: linear-gradient(90deg, #15803d 0%, #16a34a 55%, #22c55e 100%); color: #ffffff !important; padding: 12px 18px; border-radius: 14px 14px 0 0; font-weight: 700; font-size: 0.96rem; margin-bottom: -8px; box-shadow: 0 4px 12px rgba(22, 163, 74, 0.18); }
     .banner-box {
         background: linear-gradient(90deg, #0b3c9d 0%, #1d4ed8 35%, #4f46e5 68%, #9333ea 100%);
         padding: 20px 30px;
@@ -453,513 +387,104 @@ st.markdown(
         align-items: center;
         gap: 22px;
     }
-    .banner-icon {
-        font-size: 3.1rem;
-        line-height: 1;
-        padding-right: 20px;
-        border-right: 2px solid rgba(255, 255, 255, 0.45);
-    }
-    .banner-box h2 span.gold-title {
-        color: #facc15 !important;
-    }
-    .banner-badge {
-        display: inline-block;
-        background: rgba(255, 255, 255, 0.2);
-        backdrop-filter: blur(6px);
-        color: #ffffff !important;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-size: 0.78rem !important;
-        font-weight: 700 !important;
-        letter-spacing: 0.8px;
-        text-transform: uppercase;
-        margin-bottom: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.35);
-    }
-    .banner-box h2 {
-        color: #ffffff !important;
-        margin: 0 0 6px 0 !important;
-        font-size: 1.85rem !important;
-        font-weight: 800 !important;
-        letter-spacing: 0.3px;
-        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
-    }
-    .banner-box p {
-        color: #fef3c7 !important;
-        margin: 0 !important;
-        font-size: 0.98rem !important;
-        font-weight: 600 !important;
-    }
+    .banner-icon { font-size: 3.1rem; line-height: 1; padding-right: 20px; border-right: 2px solid rgba(255, 255, 255, 0.45); }
+    .banner-box h2 span.gold-title { color: #facc15 !important; }
+    .banner-badge { display: inline-block; background: rgba(255, 255, 255, 0.2); backdrop-filter: blur(6px); color: #ffffff !important; padding: 4px 12px; border-radius: 999px; font-size: 0.78rem !important; font-weight: 700 !important; letter-spacing: 0.8px; text-transform: uppercase; margin-bottom: 8px; border: 1px solid rgba(255, 255, 255, 0.35); }
+    .banner-box h2 { color: #ffffff !important; margin: 0 0 6px 0 !important; font-size: 1.85rem !important; font-weight: 800 !important; letter-spacing: 0.3px; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
+    .banner-box p { color: #fef3c7 !important; margin: 0 !important; font-size: 0.98rem !important; font-weight: 600 !important; }
 
-    .section-card {
-        background: linear-gradient(90deg, #ffffff 0%, #faf5ff 100%);
-        border-left: 6px solid #7c3aed;
-        border-top: 1px solid #e9d5ff;
-        border-right: 1px solid #e9d5ff;
-        border-bottom: 1px solid #e9d5ff;
-        padding: 14px 20px;
-        border-radius: 14px;
-        margin: 10px 0 16px 0;
-        box-shadow: 0 4px 14px rgba(124, 58, 237, 0.08);
-    }
-    .section-card h3 {
-        margin: 0 !important;
-        color: #5b21b6 !important;
-        font-size: 1.18rem !important;
-        font-weight: 800 !important;
-    }
+    .section-card { background: linear-gradient(90deg, #ffffff 0%, #faf5ff 100%); border-left: 6px solid #7c3aed; border-top: 1px solid #e9d5ff; border-right: 1px solid #e9d5ff; border-bottom: 1px solid #e9d5ff; padding: 14px 20px; border-radius: 14px; margin: 10px 0 16px 0; box-shadow: 0 4px 14px rgba(124, 58, 237, 0.08); }
+    .section-card h3 { margin: 0 !important; color: #5b21b6 !important; font-size: 1.18rem !important; font-weight: 800 !important; }
+    .section-card-teal { background: linear-gradient(90deg, #ffffff 0%, #ecfdf5 100%); border-left: 4px solid #059669; border-top: 1px solid #a7f3d0; border-right: 1px solid #a7f3d0; border-bottom: 1px solid #a7f3d0; padding: 8px 14px; border-radius: 10px; margin: 4px 0 8px 0; box-shadow: 0 2px 8px rgba(5, 150, 105, 0.08); }
+    .section-card-teal h3 { margin: 0 !important; color: #065f46 !important; font-size: 1.0rem !important; font-weight: 800 !important; }
+    .section-card-amber { background: linear-gradient(90deg, #ffffff 0%, #fffbeb 100%); border-left: 6px solid #d97706; border-top: 1px solid #fde68a; border-right: 1px solid #fde68a; border-bottom: 1px solid #fde68a; padding: 14px 20px; border-radius: 14px; margin: 12px 0 16px 0; box-shadow: 0 4px 14px rgba(217, 119, 6, 0.08); }
+    .section-card-amber h3 { margin: 0 !important; color: #92400e !important; font-size: 1.18rem !important; font-weight: 800 !important; }
 
-    .section-card-teal {
-        background: linear-gradient(90deg, #ffffff 0%, #ecfdf5 100%);
-        border-left: 4px solid #059669;
-        border-top: 1px solid #a7f3d0;
-        border-right: 1px solid #a7f3d0;
-        border-bottom: 1px solid #a7f3d0;
-        padding: 8px 14px;
-        border-radius: 10px;
-        margin: 4px 0 8px 0;
-        box-shadow: 0 2px 8px rgba(5, 150, 105, 0.08);
-    }
-    .section-card-teal h3 {
-        margin: 0 !important;
-        color: #065f46 !important;
-        font-size: 1.0rem !important;
-        font-weight: 800 !important;
-    }
+    .ptype-pill-inhouse { display: inline-block; background: #dbeafe; color: #1e3a8a !important; border: 1px solid #93c5fd; padding: 3px 12px; border-radius: 999px; font-size: 0.82rem !important; font-weight: 800 !important; margin-bottom: 8px; }
+    .ptype-pill-offcampus { display: inline-block; background: #ccfbf1; color: #115e59 !important; border: 1px solid #5eead4; padding: 3px 12px; border-radius: 999px; font-size: 0.82rem !important; font-weight: 800 !important; margin-bottom: 8px; }
+    .otp-banner { background: linear-gradient(120deg, #eff6ff 0%, #f5f3ff 100%); border: 2px solid #8b5cf6; border-radius: 14px; padding: 14px 18px; margin: 10px 0 14px 0; font-weight: 700; color: #3b0764 !important; }
 
-    .section-card-amber {
-        background: linear-gradient(90deg, #ffffff 0%, #fffbeb 100%);
-        border-left: 6px solid #d97706;
-        border-top: 1px solid #fde68a;
-        border-right: 1px solid #fde68a;
-        border-bottom: 1px solid #fde68a;
-        padding: 14px 20px;
-        border-radius: 14px;
-        margin: 12px 0 16px 0;
-        box-shadow: 0 4px 14px rgba(217, 119, 6, 0.08);
-    }
-    .section-card-amber h3 {
-        margin: 0 !important;
-        color: #92400e !important;
-        font-size: 1.18rem !important;
-        font-weight: 800 !important;
-    }
-
-    .ptype-pill-inhouse {
-        display: inline-block;
-        background: #dbeafe;
-        color: #1e3a8a !important;
-        border: 1px solid #93c5fd;
-        padding: 3px 12px;
-        border-radius: 999px;
-        font-size: 0.82rem !important;
-        font-weight: 800 !important;
-        margin-bottom: 8px;
-    }
-    .ptype-pill-offcampus {
-        display: inline-block;
-        background: #ccfbf1;
-        color: #115e59 !important;
-        border: 1px solid #5eead4;
-        padding: 3px 12px;
-        border-radius: 999px;
-        font-size: 0.82rem !important;
-        font-weight: 800 !important;
-        margin-bottom: 8px;
-    }
-
-    .otp-banner {
-        background: linear-gradient(120deg, #eff6ff 0%, #f5f3ff 100%);
-        border: 2px solid #8b5cf6;
-        border-radius: 14px;
-        padding: 14px 18px;
-        margin: 10px 0 14px 0;
-        font-weight: 700;
-        color: #3b0764 !important;
-    }
-
-    .score-pill {
-        display: inline-block;
-        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-        border: 2px solid #6ee7b7;
-        color: #ffffff !important;
-        padding: 5px 14px;
-        border-radius: 999px;
-        font-weight: 800;
-        font-size: 0.88rem;
-        margin: 4px 0 8px 0;
-        box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
-    }
+    .score-pill { display: inline-block; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border: 2px solid #6ee7b7; color: #ffffff !important; padding: 5px 14px; border-radius: 999px; font-weight: 800; font-size: 0.88rem; margin: 4px 0 8px 0; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25); }
     .score-pill span { color: #ffffff !important; }
-    .score-pill-ab {
-        display: inline-block;
-        background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
-        border: 2px solid #fde68a;
-        color: #ffffff !important;
-        padding: 8px 18px;
-        border-radius: 999px;
-        font-weight: 800;
-        font-size: 0.98rem;
-        margin: 6px 0 12px 0;
-        box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25);
-    }
+    .score-pill-ab { display: inline-block; background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%); border: 2px solid #fde68a; color: #ffffff !important; padding: 8px 18px; border-radius: 999px; font-weight: 800; font-size: 0.98rem; margin: 6px 0 12px 0; box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25); }
     .score-pill-ab span { color: #ffffff !important; }
-    .score-pill-error {
-        display: inline-block;
-        background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
-        border: 2px solid #fca5a5;
-        color: #ffffff !important;
-        padding: 5px 14px;
-        border-radius: 999px;
-        font-weight: 800;
-        font-size: 0.88rem;
-        margin: 4px 8px 8px 0;
-        box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28);
-    }
+    .score-pill-error { display: inline-block; background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%); border: 2px solid #fca5a5; color: #ffffff !important; padding: 5px 14px; border-radius: 999px; font-weight: 800; font-size: 0.88rem; margin: 4px 8px 8px 0; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.28); }
     .score-pill-error span { color: #ffffff !important; }
-    .invalid-score-badge {
-        display: inline-block;
-        background: #fee2e2;
-        border: 1.5px solid #f87171;
-        color: #b91c1c !important;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-weight: 800;
-        font-size: 0.82rem;
-        margin: 4px 0 8px 0;
-    }
-    /* Colorful rubric mark cards */
-    .mark-card-wrap {
-        border-radius: 12px;
-        padding: 8px 10px 6px 10px;
-        margin-bottom: 6px;
-        transition: all 0.2s ease;
-    }
+    .invalid-score-badge { display: inline-block; background: #fee2e2; border: 1.5px solid #f87171; color: #b91c1c !important; padding: 4px 12px; border-radius: 999px; font-weight: 800; font-size: 0.82rem; margin: 4px 0 8px 0; }
+
+    .mark-card-wrap { border-radius: 12px; padding: 8px 10px 6px 10px; margin-bottom: 6px; transition: all 0.2s ease; }
     .mark-card-0 { background: linear-gradient(180deg, #f5f3ff 0%, #ede9fe 100%); border: 1.5px solid #c4b5fd; }
     .mark-card-1 { background: linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%); border: 1.5px solid #7dd3fc; }
     .mark-card-2 { background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%); border: 1.5px solid #6ee7b7; }
     .mark-card-3 { background: linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%); border: 1.5px solid #93c5fd; }
     .mark-card-4 { background: linear-gradient(180deg, #fdf2f8 0%, #fce7f3 100%); border: 1.5px solid #f9a8d4; }
-    .mark-card-error {
-        background: linear-gradient(180deg, #fee2e2 0%, #fecaca 100%) !important;
-        border: 2px solid #dc2626 !important;
-        box-shadow: 0 4px 14px rgba(220, 38, 38, 0.22) !important;
-    }
-    .mark-card-title {
-        font-size: 0.80rem;
-        font-weight: 800;
-        line-height: 1.25;
-        margin-bottom: 4px;
-    }
+    .mark-card-error { background: linear-gradient(180deg, #fee2e2 0%, #fecaca 100%) !important; border: 2px solid #dc2626 !important; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.22) !important; }
+    .mark-card-title { font-size: 0.80rem; font-weight: 800; line-height: 1.25; margin-bottom: 4px; }
     .mark-card-0 .mark-card-title { color: #5b21b6 !important; }
     .mark-card-1 .mark-card-title { color: #0369a1 !important; }
     .mark-card-2 .mark-card-title { color: #047857 !important; }
     .mark-card-3 .mark-card-title { color: #1d4ed8 !important; }
     .mark-card-4 .mark-card-title { color: #be185d !important; }
     .mark-card-error .mark-card-title { color: #991b1b !important; }
-    .mark-card-err-msg {
-        font-size: 0.75rem;
-        font-weight: 800;
-        color: #b91c1c !important;
-        margin-top: 3px;
-    }
-    .mark-val-error-banner {
-        background: linear-gradient(90deg, #ef4444 0%, #dc2626 100%);
-        color: #ffffff !important;
-        padding: 8px 14px;
-        border-radius: 10px;
-        font-weight: 700;
-        font-size: 0.84rem;
-        margin: 6px 0 8px 0;
-        box-shadow: 0 4px 12px rgba(220, 38, 38, 0.25);
-    }
+    .mark-card-err-msg { font-size: 0.75rem; font-weight: 800; color: #b91c1c !important; margin-top: 3px; }
+    .mark-val-error-banner { background: linear-gradient(90deg, #ef4444 0%, #dc2626 100%); color: #ffffff !important; padding: 8px 14px; border-radius: 10px; font-weight: 700; font-size: 0.84rem; margin: 6px 0 8px 0; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.25); }
     .mark-val-error-banner span { color: #ffffff !important; }
 
-    .progress-banner {
-        background: linear-gradient(120deg, #eff6ff 0%, #e0e7ff 50%, #fae8ff 100%);
-        border: 1.5px solid #818cf8;
-        border-radius: 8px;
-        padding: 6px 12px;
-        margin: 4px 0 8px 0;
-        font-weight: 700;
-        font-size: 0.84rem;
-        color: #1e1b4b !important;
-        box-shadow: 0 2px 8px rgba(99, 102, 241, 0.10);
-    }
-    .progress-track {
-        width: 100%;
-        height: 6px;
-        background: #cbd5e1;
-        border-radius: 999px;
-        overflow: hidden;
-        margin-top: 5px;
-    }
-    .progress-fill {
-        height: 100%;
-        background: linear-gradient(90deg, #6366f1 0%, #ec4899 55%, #10b981 100%);
-        border-radius: 0px;
-        transition: width 0.4s ease;
-    }
+    .progress-banner { background: linear-gradient(120deg, #eff6ff 0%, #e0e7ff 50%, #fae8ff 100%); border: 1.5px solid #818cf8; border-radius: 8px; padding: 6px 12px; margin: 4px 0 8px 0; font-weight: 700; font-size: 0.84rem; color: #1e1b4b !important; box-shadow: 0 2px 8px rgba(99, 102, 241, 0.10); }
+    .progress-track { width: 100%; height: 6px; background: #cbd5e1; border-radius: 999px; overflow: hidden; margin-top: 5px; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, #6366f1 0%, #ec4899 55%, #10b981 100%); border-radius: 0px; transition: width 0.4s ease; }
 
-    .kpi-card {
-        padding: 18px 20px;
-        border-radius: 16px;
-        color: #ffffff !important;
-        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
-        margin-bottom: 12px;
-    }
-    .kpi-card .kpi-label {
-        font-size: 0.85rem !important;
-        font-weight: 700 !important;
-        text-transform: uppercase;
-        letter-spacing: 0.6px;
-        color: rgba(255, 255, 255, 0.9) !important;
-        margin-bottom: 4px;
-    }
-    .kpi-card .kpi-value {
-        font-size: 1.9rem !important;
-        font-weight: 800 !important;
-        color: #ffffff !important;
-        line-height: 1.1;
-    }
+    .kpi-card { padding: 18px 20px; border-radius: 16px; color: #ffffff !important; box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12); margin-bottom: 12px; }
+    .kpi-card .kpi-label { font-size: 0.85rem !important; font-weight: 700 !important; text-transform: uppercase; letter-spacing: 0.6px; color: rgba(255, 255, 255, 0.9) !important; margin-bottom: 4px; }
+    .kpi-card .kpi-value { font-size: 1.9rem !important; font-weight: 800 !important; color: #ffffff !important; line-height: 1.1; }
     .kpi-indigo { background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); }
     .kpi-emerald { background: linear-gradient(135deg, #059669 0%, #10b981 100%); }
     .kpi-amber { background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%); }
     .kpi-cyan { background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%); }
 
-    /* Tab bar container */
-    div[data-testid="stTabs"] div[data-baseweb="tab-list"] {
-        background: #f1f5fe !important;
-        padding: 6px 8px 0 8px !important;
-        border-radius: 999px !important;
-        border: 1px solid #dbeafe !important;
-        box-shadow: 0 4px 14px rgba(30, 64, 175, 0.08) !important;
-        gap: 6px !important;
-        border-bottom: none !important;
-        display: inline-flex !important;
-        width: fit-content !important;
-    }
+    div[data-testid="stTabs"] div[data-baseweb="tab-list"] { background: #f1f5fe !important; padding: 6px 8px 0 8px !important; border-radius: 999px !important; border: 1px solid #dbeafe !important; box-shadow: 0 4px 14px rgba(30, 64, 175, 0.08) !important; gap: 6px !important; border-bottom: none !important; display: inline-flex !important; width: fit-content !important; }
+    div[data-testid="stTabs"] div[data-baseweb="tab-border"] { display: none !important; height: 0 !important; background: transparent !important; }
+    div[data-testid="stTabs"] div[data-baseweb="tab-highlight"] { background-color: #1d4ed8 !important; height: 3px !important; border-radius: 999px !important; }
+    div[data-testid="stTabs"] button[data-baseweb="tab"] { background: transparent !important; border-radius: 999px 999px 0 0 !important; padding: 10px 22px 12px 22px !important; border: none !important; transition: all 0.2s ease !important; }
+    div[data-testid="stTabs"] button[data-baseweb="tab"] p { color: #1e3a5f !important; font-weight: 700 !important; font-size: 0.96rem !important; }
+    div[data-testid="stTabs"] button[data-baseweb="tab"]:hover { background: rgba(255, 255, 255, 0.65) !important; }
+    div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] { background: #ffffff !important; box-shadow: 0 2px 10px rgba(37, 99, 235, 0.12) !important; }
+    div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] p { color: #1e3a8a !important; font-weight: 800 !important; }
 
-    /* Hide Streamlit's default gray bottom line */
-    div[data-testid="stTabs"] div[data-baseweb="tab-border"] {
-        display: none !important;
-        height: 0 !important;
-        background: transparent !important;
-    }
+    input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] div { background-color: #ffffff !important; color: #0f172a !important; border-color: #c4b5fd !important; border-radius: 10px !important; }
+    [data-baseweb="input"]:focus-within { border-color: #7c3aed !important; box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.22) !important; }
 
-    /* Replace Streamlit's red active underline with blue */
-    div[data-testid="stTabs"] div[data-baseweb="tab-highlight"] {
-        background-color: #1d4ed8 !important;
-        height: 3px !important;
-        border-radius: 999px !important;
-    }
+    [data-testid="stExpander"] { background-color: #ffffff !important; border: 2px solid #c4b5fd !important; border-radius: 14px !important; box-shadow: 0 4px 14px rgba(109, 40, 217, 0.07) !important; margin-bottom: 12px !important; overflow: hidden; }
+    [data-testid="stExpander"] summary { background: linear-gradient(90deg, #f5f3ff 0%, #eff6ff 55%, #fdf2f8 100%) !important; padding: 12px 16px !important; font-weight: 700 !important; }
+    [data-testid="stExpander"] summary:hover { background: linear-gradient(90deg, #ede9fe 0%, #dbeafe 55%, #fce7f3 100%) !important; }
 
-    /* Inactive pill tabs */
-    div[data-testid="stTabs"] button[data-baseweb="tab"] {
-        background: transparent !important;
-        border-radius: 999px 999px 0 0 !important;
-        padding: 10px 22px 12px 22px !important;
-        border: none !important;
-        transition: all 0.2s ease !important;
-    }
-    div[data-testid="stTabs"] button[data-baseweb="tab"] p {
-        color: #1e3a5f !important;
-        font-weight: 700 !important;
-        font-size: 0.96rem !important;
-    }
-    div[data-testid="stTabs"] button[data-baseweb="tab"]:hover {
-        background: rgba(255, 255, 255, 0.65) !important;
-    }
+    [data-testid="stFileUploaderDropzone"] { background: linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%) !important; border: 2.5px dashed #7c3aed !important; border-radius: 14px !important; }
+    [data-testid="stFileUploaderDropzone"] button, button[kind="secondary"], [data-testid="stDownloadButton"] button { background: linear-gradient(120deg, #0284c7 0%, #2563eb 100%) !important; color: #ffffff !important; border: none !important; border-radius: 10px !important; font-weight: 700 !important; box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22) !important; }
+    [data-testid="stFileUploaderDropzone"] button span, button[kind="secondary"] p, button[kind="secondary"] span, [data-testid="stDownloadButton"] button p, [data-testid="stDownloadButton"] button span { color: #ffffff !important; }
 
-    /* Active pill tab (white pill + dark blue text) */
-    div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
-        background: #ffffff !important;
-        box-shadow: 0 2px 10px rgba(37, 99, 235, 0.12) !important;
-    }
-    div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] p {
-        color: #1e3a8a !important;
-        font-weight: 800 !important;
-    }
+    button[kind="primary"] { background: linear-gradient(90deg, #7c3aed 0%, #a855f7 45%, #db2777 100%) !important; color: #ffffff !important; border: none !important; border-radius: 999px !important; font-weight: 800 !important; font-size: 0.96rem !important; box-shadow: 0 6px 18px rgba(147, 51, 234, 0.32) !important; }
+    button[kind="primary"] p, button[kind="primary"] span, button[kind="primary"] div { color: #ffffff !important; }
+    button[kind="primary"]:disabled { background: #cbd5e1 !important; box-shadow: none !important; }
 
-    input, textarea, select, [data-baseweb="input"] input, [data-baseweb="select"] div {
-        background-color: #ffffff !important;
-        color: #0f172a !important;
-        border-color: #c4b5fd !important;
-        border-radius: 10px !important;
-    }
-    [data-baseweb="input"]:focus-within {
-        border-color: #7c3aed !important;
-        box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.22) !important;
-    }
-
-    [data-testid="stExpander"] {
-        background-color: #ffffff !important;
-        border: 2px solid #c4b5fd !important;
-        border-radius: 14px !important;
-        box-shadow: 0 4px 14px rgba(109, 40, 217, 0.07) !important;
-        margin-bottom: 12px !important;
-        overflow: hidden;
-    }
-    [data-testid="stExpander"] summary {
-        background: linear-gradient(90deg, #f5f3ff 0%, #eff6ff 55%, #fdf2f8 100%) !important;
-        padding: 12px 16px !important;
-        font-weight: 700 !important;
-    }
-    [data-testid="stExpander"] summary:hover {
-        background: linear-gradient(90deg, #ede9fe 0%, #dbeafe 55%, #fce7f3 100%) !important;
-    }
-
-    [data-testid="stFileUploaderDropzone"] {
-        background: linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%) !important;
-        border: 2.5px dashed #7c3aed !important;
-        border-radius: 14px !important;
-    }
-
-    [data-testid="stFileUploaderDropzone"] button,
-    button[kind="secondary"],
-    [data-testid="stDownloadButton"] button {
-        background: linear-gradient(120deg, #0284c7 0%, #2563eb 100%) !important;
-        color: #ffffff !important;
-        border: none !important;
-        border-radius: 10px !important;
-        font-weight: 700 !important;
-        box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22) !important;
-    }
-    [data-testid="stDownloadButton"] button p,
-    [data-testid="stDownloadButton"] button span,
-    button[kind="secondary"] p,
-    button[kind="secondary"] span,
-    [data-testid="stFileUploaderDropzone"] button span {
-        color: #ffffff !important;
-    }
-
-    button[kind="primary"] {
-        background: linear-gradient(90deg, #7c3aed 0%, #a855f7 45%, #db2777 100%) !important;
-        color: #ffffff !important;
-        border: none !important;
-        border-radius: 999px !important;
-        font-weight: 800 !important;
-        font-size: 0.96rem !important;
-        box-shadow: 0 6px 18px rgba(147, 51, 234, 0.32) !important;
-    }
-    button[kind="primary"] p, button[kind="primary"] span, button[kind="primary"] div {
-        color: #ffffff !important;
-    }
-    button[kind="primary"]:disabled {
-        background: #cbd5e1 !important;
-        box-shadow: none !important;
-    }
-
-    [data-testid="stDataFrame"] {
-        border: 2px solid #c4b5fd;
-        border-radius: 12px;
-        overflow: hidden;
-        background: #ffffff;
-    }
-    div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
-        min-height: 34px;
-        padding: 4px 12px !important;
-        font-size: 0.86rem !important;
-    }
-    /* Hide the overlapping 'Press Enter to submit form' hint inside number inputs */
-    [data-testid="InputInstructions"] {
-        display: none !important;
-    }
-    /* Compact number input boxes for mark entry */
-    [data-testid="stNumberInput"] {
-        max-width: 190px;
-    }
-    [data-testid="stNumberInput"] label p {
-        font-size: 0.82rem !important;
-        line-height: 1.2 !important;
-        margin-bottom: 2px !important;
-    }
-    [data-testid="stNumberInput"] [data-baseweb="input"] {
-        height: 36px !important;
-        min-height: 36px !important;
-    }
-    [data-testid="stNumberInput"] input {
-        padding: 4px 8px !important;
-        font-size: 0.9rem !important;
-        height: 34px !important;
-    }
-    [data-testid="stNumberInput"] button {
-        width: 28px !important;
-        height: 34px !important;
-        min-width: 28px !important;
-        padding: 0 !important;
-        background: linear-gradient(135deg, #ede9fe 0%, #dbeafe 100%) !important;
-        color: #4c1d95 !important;
-        border-radius: 6px !important;
-    }
-    [data-testid="stNumberInput"] button:hover {
-        background: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%) !important;
-        color: #ffffff !important;
-    }
-    [data-testid="stNumberInput"] label p {
-        color: #4c1d95 !important;
-        font-weight: 700 !important;
-    }
-    [data-testid="stNumberInput"] [data-baseweb="input"] {
-        background: linear-gradient(180deg, #ffffff 0%, #f5f3ff 100%) !important;
-        border: 2px solid #8b5cf6 !important;
-        box-shadow: 0 2px 6px rgba(139, 92, 246, 0.14) !important;
-    }
-    [data-testid="stNumberInput"] [data-baseweb="input"]:focus-within {
-        border-color: #db2777 !important;
-        box-shadow: 0 0 0 3px rgba(219, 39, 119, 0.2) !important;
-    }
-    /* Colorful Panel / Guide Remarks text input */
-    [data-testid="stTextInput"] label p {
-        color: #0f766e !important;
-        font-weight: 700 !important;
-    }
-    [data-testid="stTextInput"] [data-baseweb="input"] {
-        background: linear-gradient(180deg, #ffffff 0%, #f0fdfa 100%) !important;
-        border: 2px solid #14b8a6 !important;
-        box-shadow: 0 2px 6px rgba(20, 184, 166, 0.14) !important;
-    }
-    [data-testid="stTextInput"] [data-baseweb="input"]:focus-within {
-        border-color: #7c3aed !important;
-        box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.2) !important;
-    }
-    /* Colorful Checkbox (Mark Student Absent) */
-    [data-testid="stCheckbox"] {
-        background: linear-gradient(90deg, #fff7ed 0%, #fef2f2 100%);
-        border: 1.5px solid #fdba74;
-        border-radius: 10px;
-        padding: 6px 14px;
-        display: inline-flex;
-        margin: 4px 0 12px 0;
-    }
-    [data-testid="stCheckbox"] label p {
-        color: #c2410c !important;
-        font-weight: 700 !important;
-    }
-    /* Colorful Form Submit buttons (Polish with AI & Save Marks) */
-    div[data-testid="stFormSubmitButton"] > button {
-        background: linear-gradient(120deg, #7c3aed 0%, #db2777 55%, #f59e0b 100%) !important;
-        color: #ffffff !important;
-        border: none !important;
-        border-radius: 10px !important;
-        font-weight: 800 !important;
-        box-shadow: 0 5px 14px rgba(124, 58, 237, 0.28) !important;
-        transition: transform 0.15s ease, box-shadow 0.15s ease !important;
-    }
-    div[data-testid="stFormSubmitButton"] > button p,
-    div[data-testid="stFormSubmitButton"] > button span,
-    div[data-testid="stFormSubmitButton"] > button div {
-        color: #ffffff !important;
-    }
-    div[data-testid="stFormSubmitButton"] > button:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 7px 18px rgba(219, 39, 119, 0.35) !important;
-    }
-    div[data-testid="stFormSubmitButton"] > button:disabled {
-        background: #cbd5e1 !important;
-        box-shadow: none !important;
-        transform: none;
-    }
+    [data-testid="stDataFrame"] { border: 2px solid #c4b5fd; border-radius: 12px; overflow: hidden; background: #ffffff; }
+    div.stButton > button, div[data-testid="stFormSubmitButton"] > button { min-height: 34px; padding: 4px 12px !important; font-size: 0.86rem !important; }
+    [data-testid="InputInstructions"] { display: none !important; }
+    [data-testid="stNumberInput"] { max-width: 190px; }
+    [data-testid="stNumberInput"] label p { font-size: 0.82rem !important; line-height: 1.2 !important; margin-bottom: 2px !important; color: #4c1d95 !important; font-weight: 700 !important; }
+    [data-testid="stNumberInput"] [data-baseweb="input"] { height: 36px !important; min-height: 36px !important; background: linear-gradient(180deg, #ffffff 0%, #f5f3ff 100%) !important; border: 2px solid #8b5cf6 !important; box-shadow: 0 2px 6px rgba(139, 92, 246, 0.14) !important; }
+    [data-testid="stNumberInput"] [data-baseweb="input"]:focus-within { border-color: #db2777 !important; box-shadow: 0 0 0 3px rgba(219, 39, 119, 0.2) !important; }
+    [data-testid="stNumberInput"] input { padding: 4px 8px !important; font-size: 0.9rem !important; height: 34px !important; }
+    [data-testid="stNumberInput"] button { width: 28px !important; height: 34px !important; min-width: 28px !important; padding: 0 !important; background: linear-gradient(135deg, #ede9fe 0%, #dbeafe 100%) !important; color: #4c1d95 !important; border-radius: 6px !important; }
+    [data-testid="stNumberInput"] button:hover { background: linear-gradient(135deg, #7c3aed 0%, #2563eb 100%) !important; color: #ffffff !important; }
+    [data-testid="stTextInput"] label p { color: #0f766e !important; font-weight: 700 !important; }
+    [data-testid="stTextInput"] [data-baseweb="input"] { background: linear-gradient(180deg, #ffffff 0%, #f0fdfa 100%) !important; border: 2px solid #14b8a6 !important; box-shadow: 0 2px 6px rgba(20, 184, 166, 0.14) !important; }
+    [data-testid="stTextInput"] [data-baseweb="input"]:focus-within { border-color: #7c3aed !important; box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.2) !important; }
+    [data-testid="stCheckbox"] { background: linear-gradient(90deg, #fff7ed 0%, #fef2f2 100%); border: 1.5px solid #fdba74; border-radius: 10px; padding: 6px 14px; display: inline-flex; margin: 4px 0 12px 0; }
+    [data-testid="stCheckbox"] label p { color: #c2410c !important; font-weight: 700 !important; }
+    div[data-testid="stFormSubmitButton"] > button { background: linear-gradient(120deg, #7c3aed 0%, #db2777 55%, #f59e0b 100%) !important; color: #ffffff !important; border: none !important; border-radius: 10px !important; font-weight: 800 !important; box-shadow: 0 5px 14px rgba(124, 58, 237, 0.28) !important; transition: transform 0.15s ease, box-shadow 0.15s ease !important; }
+    div[data-testid="stFormSubmitButton"] > button p, div[data-testid="stFormSubmitButton"] > button span, div[data-testid="stFormSubmitButton"] > button div { color: #ffffff !important; }
+    div[data-testid="stFormSubmitButton"] > button:hover { transform: translateY(-1px); box-shadow: 0 7px 18px rgba(219, 39, 119, 0.35) !important; }
+    div[data-testid="stFormSubmitButton"] > button:disabled { background: #cbd5e1 !important; box-shadow: none !important; transform: none; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -983,24 +508,19 @@ ADMIN_MAX_ATTEMPTS = 5
 ADMIN_LOCKOUT_SECONDS = 300
 
 
-# Shared text, rubric-label, and authentication helpers.
 def esc(value) -> str:
-    """HTML-escape a value before inserting it into HTML rendered by Streamlit."""
     return html.escape(str(value or ""), quote=True)
 
 
 def clean_header_text(text: str) -> str:
-    """Normalize whitespace in a heading or extracted PDF text fragment."""
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
 def norm_col_key(col_name: str) -> str:
-    """Normalize a column label for case-insensitive matching."""
     return re.sub(r"\s+", " ", str(col_name or "")).strip().lower()
 
 
 def get_criterion_icon(criterion_name: str) -> str:
-    """Return a matching emoji icon based on keywords in the criterion name."""
     t = str(criterion_name or "").lower()
     if any(k in t for k in ("title", "abstract", "summary", "intro")):
         return "📄"
@@ -1025,15 +545,8 @@ def get_criterion_icon(criterion_name: str) -> str:
     return "📌"
 
 
-# Authentication state is cached at server scope so OTP limits survive Streamlit reruns.
 @st.cache_resource
 def _get_server_runtime():
-    """Return shared in-process authentication state protected by a thread lock.
-
-    This state is shared by sessions in one Python process. For multi-instance
-    deployments, use a shared store (for example Redis) so rate limits and OTPs
-    are consistent across workers.
-    """
     return {
         "auth_lock": threading.Lock(),
         "otps": {},
@@ -1044,7 +557,6 @@ def _get_server_runtime():
 
 
 def _purge_auth_state_locked(runtime, now: float) -> None:
-    """Remove expired OTPs and stale rate-limit/lockout entries while locked."""
     for key, entry in list(runtime["otps"].items()):
         if now > entry.get("expires_at", 0):
             runtime["otps"].pop(key, None)
@@ -1061,7 +573,6 @@ def _purge_auth_state_locked(runtime, now: float) -> None:
 
 
 def _get_hmac_key() -> bytes:
-    """Choose the configured OTP signing key, deriving a fallback when necessary."""
     explicit = str(st.secrets.get("OTP_SECRET", "")).strip()
     if explicit:
         return explicit.encode("utf-8")
@@ -1072,13 +583,11 @@ def _get_hmac_key() -> bytes:
 
 
 def hmac_otp(otp: str, scope_id: str, identifier: str) -> str:
-    """Create a keyed digest for an OTP without storing the plain OTP value."""
     msg = f"{scope_id}:{identifier}:{otp}".encode("utf-8")
     return hmac.new(_get_hmac_key(), msg, hashlib.sha256).hexdigest()
 
 
 def check_and_record_otp_send(scope_key: str) -> tuple[bool, str]:
-    """Enforce the OTP resend cooldown and rolling request limit for one identity."""
     rt = _get_server_runtime()
     now = time.time()
     with rt["auth_lock"]:
@@ -1098,7 +607,6 @@ def check_and_record_otp_send(scope_key: str) -> tuple[bool, str]:
 
 
 def store_server_otp(scope_key: str, otp_digest: str):
-    """Store an OTP digest with its expiry time and failed-attempt counter."""
     rt = _get_server_runtime()
     now = time.time()
     with rt["auth_lock"]:
@@ -1111,7 +619,6 @@ def store_server_otp(scope_key: str, otp_digest: str):
 
 
 def verify_server_otp(scope_key: str, candidate_digest: str) -> tuple[bool, str]:
-    """Check an OTP digest, enforce expiry/attempt limits, and consume a successful OTP."""
     rt = _get_server_runtime()
     now = time.time()
     with rt["auth_lock"]:
@@ -1137,7 +644,6 @@ def verify_server_otp(scope_key: str, candidate_digest: str) -> tuple[bool, str]
 
 
 def check_admin_lockout(username: str) -> tuple[bool, str]:
-    """Check whether an administrator username is temporarily locked out."""
     rt = _get_server_runtime()
     now = time.time()
     key = (username or "__default__").strip().lower()
@@ -1155,7 +661,6 @@ def check_admin_lockout(username: str) -> tuple[bool, str]:
 
 
 def record_admin_failure(username: str) -> int:
-    """Record a failed administrator login and start a lockout at the threshold."""
     rt = _get_server_runtime()
     now = time.time()
     key = (username or "__default__").strip().lower()
@@ -1171,16 +676,13 @@ def record_admin_failure(username: str) -> int:
 
 
 def clear_admin_failures(username: str):
-    """Clear failed-login counters after a successful administrator login."""
     rt = _get_server_runtime()
     key = (username or "__default__").strip().lower()
     with rt["auth_lock"]:
         rt["admin_fails"].pop(key, None)
 
 
-# Email delivery and Excel backup utilities.
 def _send_smtp_message(msg: EmailMessage):
-    """Send an email through configured SMTP, using SSL fallback when appropriate."""
     smtp_server = str(st.secrets.get("SMTP_SERVER", "smtp.gmail.com")).strip()
     smtp_port = int(st.secrets.get("SMTP_PORT", 587))
     sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
@@ -1204,7 +706,6 @@ def _send_smtp_message(msg: EmailMessage):
             server.login(sender_email, sender_password)
             server.send_message(msg)
     except (smtplib.SMTPServerDisconnected, ConnectionResetError, TimeoutError):
-        # Fallback to SSL on port 465 if port 587 drops the connection
         with smtplib.SMTP_SSL(smtp_server, 465, timeout=20) as server:
             server.ehlo()
             server.login(sender_email, sender_password)
@@ -1212,7 +713,6 @@ def _send_smtp_message(msg: EmailMessage):
 
 
 def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
-    """Build and send the one-time-password verification email."""
     sender_email = str(st.secrets.get("SMTP_EMAIL", "")).strip()
     msg = EmailMessage()
     msg["Subject"] = f"VIT SCORE OTP: {otp_code} ({context_label} Verification)"
@@ -1228,9 +728,7 @@ def send_otp_email(recipient_email: str, context_label: str, otp_code: str):
     _send_smtp_message(msg)
 
 
-
 def _strip_tz(df: pd.DataFrame) -> pd.DataFrame:
-    """Remove timezone info from datetime columns so Excel (openpyxl) can export them."""
     if df.empty:
         return df
     out = df.copy()
@@ -1241,7 +739,6 @@ def _strip_tz(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def make_backup_workbook() -> bytes:
-    """Create a complete Excel backup of all Supabase tables and the consolidated 4-mark view."""
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
         _strip_tz(db.read_panels()).to_excel(writer, index=False, sheet_name="Panels")
@@ -1267,9 +764,7 @@ def make_backup_workbook() -> bytes:
 # ---------------------------------------------------------
 # 3. NORMALIZATION, ERP ID EXTRACTION, PDF & CRITERIA PARSERS
 # ---------------------------------------------------------
-# Input normalization helpers used by the PDF, Excel, and login workflows.
 def extract_username(email_or_text):
-    """Extract and normalize the username portion of an email address or login text."""
     text = str(email_or_text).replace("'", "").replace('"', "").strip().lower()
     if "@" in text:
         return re.sub(r"[^a-z0-9._-]", "", text.split("@")[0])
@@ -1277,7 +772,6 @@ def extract_username(email_or_text):
 
 
 def norm_panel(val):
-    """Normalize panel identifiers so values such as P01 and 1 can be compared."""
     s = str(val).replace("'", "").replace('"', "").strip().upper()
     s = re.sub(r"\.0+$", "", s)
     s = re.sub(r"[^A-Z0-9]", "", s)
@@ -1287,7 +781,6 @@ def norm_panel(val):
 
 
 def norm_erp(val) -> str:
-    """Normalize an ERP identifier while preserving meaningful alphanumeric characters."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return ""
     s = str(val).replace("'", "").replace('"', "").strip().upper()
@@ -1299,7 +792,6 @@ def norm_erp(val) -> str:
 
 
 def extract_erp_from_guide_text(guide_text: str) -> str:
-    """Find a guide ERP identifier in labelled, parenthesized, or numeric text."""
     text = str(guide_text or "").strip()
     if not text:
         return ""
@@ -1316,7 +808,6 @@ def extract_erp_from_guide_text(guide_text: str) -> str:
 
 
 def normalize_project_type(val) -> str:
-    """Map common project-type labels to the portal standard values."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return TYPE_INHOUSE
     s = str(val).strip()
@@ -1333,7 +824,6 @@ def normalize_project_type(val) -> str:
 
 
 def detect_project_type_in_text(text: str):
-    """Detect whether a text fragment identifies an in-house or off-campus project."""
     norm = re.sub(r"[^a-z]", "", str(text).lower())
     if "offcampus" in norm or "offcampusinternship" in norm or "internship" in norm:
         return TYPE_OFFCAMPUS
@@ -1343,7 +833,6 @@ def detect_project_type_in_text(text: str):
 
 
 def _extract_venue_and_slot(text: str) -> tuple[str, str]:
-    """Extract room/venue and session-time details from schedule text."""
     venue = ""
     slot = ""
     vm = re.search(r"\b(?:Venue|Room(?:\s*No\.?)?|Hall|Cabin|Location)\s*[:\-]\s*([^|\n;,]+)", text, re.IGNORECASE)
@@ -1364,9 +853,7 @@ def _extract_venue_and_slot(text: str) -> tuple[str, str]:
     return venue, slot
 
 
-# Panel schedule PDF parser: extracts panel metadata and student roster entries.
 def parse_schedule_pdf(pdf_bytes):
-    """Read a panel schedule PDF and derive panel, student, project-type, venue, and slot records."""
     panels_dict = {}
     students_rows = []
     current_panel = "1"
@@ -1381,7 +868,6 @@ def parse_schedule_pdf(pdf_bytes):
     panel_pattern = re.compile(r"\b(?:PANEL\s*(?:NO\.?|NUMBER|:|-)?|P-)\s*0*(\d+[A-Z0-9_-]*)\b", re.IGNORECASE)
 
     def _ensure_panel_entry(p_no, inc_name="", inc_email="", venue="", slot=""):
-        """Create or enrich one panel record without overwriting details already found."""
         if p_no not in panels_dict:
             panels_dict[p_no] = {
                 "Panel_No": p_no,
@@ -1503,9 +989,7 @@ def parse_schedule_pdf(pdf_bytes):
     return panels_df, students_df
 
 
-# Rubric criteria loading, filtering, previous-score lookup, and mark validation.
 def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: str) -> list[dict]:
-    """Convert one criteria worksheet into normalized rubric records."""
     raw = raw.dropna(how="all").reset_index(drop=True)
     if raw.empty:
         return []
@@ -1539,7 +1023,6 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
 
 
 def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Read the supported criteria worksheets and build panel and guide rubric dataframes."""
     name = uploaded_file.name.lower()
     if name.endswith(".csv"):
         raise ValueError("Please upload an Excel (.xlsx / .xls) Criteria file.")
@@ -1596,7 +1079,6 @@ def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.DataFrame:
-    """Select the rubric rows applicable to a requested project type."""
     if criteria_df.empty:
         return criteria_df
     target_type = normalize_project_type(project_type)
@@ -1613,7 +1095,6 @@ def get_criteria_for_type(criteria_df: pd.DataFrame, project_type: str) -> pd.Da
 
 
 def get_prev_score(prev_row: dict, criterion_name: str) -> float:
-    """Retrieve a previously saved score for a criterion, defaulting safely when absent."""
     if not prev_row:
         return 0.0
     raw = prev_row.get(criterion_name, None)
@@ -1631,7 +1112,6 @@ def get_prev_score(prev_row: dict, criterion_name: str) -> float:
 
 
 def is_valid_saved_record(row_dict: dict, max_possible: float) -> bool:
-    """Check whether a stored mark record has a valid status and score total."""
     if not row_dict:
         return False
     status = str(row_dict.get("Status", "")).strip().upper()
@@ -1652,7 +1132,6 @@ def is_valid_saved_record(row_dict: dict, max_possible: float) -> bool:
 def validate_and_compute_scores(
     crit_records: list[dict], raw_scores: dict[str, float], is_absent: bool
 ) -> tuple[dict, str | float, list[str]]:
-    """Validate criterion marks against limits and calculate the rounded total score."""
     final_scores = {}
     errors = []
     if is_absent:
@@ -1679,9 +1158,7 @@ def validate_and_compute_scores(
     return final_scores, round(computed_total, 2), errors
 
 
-# Session cleanup helpers used when panel or guide users log out or expire.
 def clear_panel_auth_state():
-    """Remove panel login and pending OTP values from Streamlit session state."""
     for k in [
         "active_panel", "active_user", "active_panel_review", "panel_login_at",
         "otp_pending_panel", "otp_pending_user", "otp_pending_email", "otp_pending_scope",
@@ -1690,7 +1167,6 @@ def clear_panel_auth_state():
 
 
 def clear_guide_auth_state():
-    """Remove guide login and pending OTP values from Streamlit session state."""
     for k in [
         "active_guide_erp", "active_guide_email", "active_guide_name", "guide_login_at",
         "guide_otp_pending_erp", "guide_otp_pending_email", "guide_otp_pending_name", "guide_otp_pending_scope",
@@ -1704,7 +1180,6 @@ def clear_guide_auth_state():
 active_review_global = db.get_active_review()
 guide_open_global = db.is_guide_entry_enabled()
 
-# Build the common portal header, read global review settings, and select the visible role tab.
 st.markdown(
     f"""
     <div class="vit-topbar">
@@ -1761,7 +1236,7 @@ else:
     )
 
 # ---------------------------------------------------------
-# 5. TAB 1: PANEL IN-CHARGE MARK ENTRY (SCOPED TO ACTIVE REVIEW)
+# 5. TAB 1: PANEL IN-CHARGE MARK ENTRY
 # ---------------------------------------------------------
 if tab_panel is not None:
   with tab_panel:
@@ -1771,7 +1246,6 @@ if tab_panel is not None:
       elif st.session_state.get("active_panel") and time.time() - st.session_state.get("panel_login_at", time.time()) > 1800:
           clear_panel_auth_state()
           st.warning("Panel session expired after 30 minutes. Please verify via OTP again.")
-# PANEL WORKFLOW: OTP login, roster loading, mark entry, validation, save, and panel locking.
 
       active_panel = st.session_state.get("active_panel", "")
       active_user = st.session_state.get("active_user", "")
@@ -1930,10 +1404,6 @@ if tab_panel is not None:
                   st.error("Panel assignment could not be verified.")
               else:
                   official_panel_no = norm_panel(matched_panel.iloc[0]["Panel_No"])
-                  incharge_name = str(matched_panel.iloc[0]["Incharge_Name"]).strip()
-                  venue_info = str(matched_panel.iloc[0].get("Venue", "")).strip()
-                  slot_info = str(matched_panel.iloc[0].get("Slot", "")).strip()
-
                   is_locked = (
                       not submitted_df.empty
                       and (submitted_df["Panel_No"].apply(norm_panel) == official_panel_no).any()
@@ -1951,8 +1421,6 @@ if tab_panel is not None:
                       st.warning(f"Rubrics for **{active_review_global}** have not been uploaded by Admin yet.")
                   else:
                       all_panel_marks = db.read_marks(is_guide=False, review_name=active_review_global)
-
-                      # Build compact roster summary for instant overview
                       roster_rows = []
                       student_lookup = {}
                       saved_count = 0
@@ -2052,7 +1520,6 @@ if tab_panel is not None:
                           else:
                               st.button("🔒 Panel Locked", disabled=True, key="panel_locked_badge", use_container_width=True)
 
-                      # Quick filter & searchable single-student selector (for random arrival order)
                       all_count = len(roster_rows)
                       pending_count = sum(1 for r in roster_rows if "PENDING" in r["Status"])
                       sel_c1, sel_prev, sel_next, sel_c2 = st.columns([2.6, 0.55, 0.55, 1.3], vertical_alignment="bottom")
@@ -2088,32 +1555,19 @@ if tab_panel is not None:
                                   key=sel_key,
                               )
                           cur_idx = filtered_regs.index(selected_reg)
+
                           def _go_prev(_k=sel_key, _regs=filtered_regs, _i=cur_idx):
-                              """Move the selected student to the previous item in the filtered roster."""
                               if _i > 0:
                                   st.session_state[_k] = _regs[_i - 1]
 
                           def _go_next(_k=sel_key, _regs=filtered_regs, _i=cur_idx):
-                              """Move the selected student to the next item in the filtered roster."""
                               if _i < len(_regs) - 1:
                                   st.session_state[_k] = _regs[_i + 1]
 
                           with sel_prev:
-                              st.button(
-                                  "← Prev",
-                                  disabled=(cur_idx <= 0),
-                                  key=f"prev_{sel_key}",
-                                  on_click=_go_prev,
-                                  use_container_width=True,
-                              )
+                              st.button("← Prev", disabled=(cur_idx <= 0), key=f"prev_{sel_key}", on_click=_go_prev, use_container_width=True)
                           with sel_next:
-                              st.button(
-                                  "Next →",
-                                  disabled=(cur_idx >= len(filtered_regs) - 1),
-                                  key=f"next_{sel_key}",
-                                  on_click=_go_next,
-                                  use_container_width=True,
-                              )
+                              st.button("Next →", disabled=(cur_idx >= len(filtered_regs) - 1), key=f"next_{sel_key}", on_click=_go_next, use_container_width=True)
 
                           info = student_lookup[selected_reg]
                           reg_no = info["reg_no"]
@@ -2231,7 +1685,6 @@ if tab_panel is not None:
                                       disabled=is_locked,
                                   )
 
-                                  # Clickable quick-fill chips (work alongside manual typing)
                                   chip_c1, chip_c2, chip_c3, _ = st.columns([1.2, 1.8, 1.9, 3.1])
                                   chip_clicked = None
                                   with chip_c1:
@@ -2327,15 +1780,12 @@ if tab_panel is not None:
                                       )
                                       st.success(f"Saved {active_review_global} marks for {reg_no} ({stu_name}).")
                                       st.rerun()
-
-
           except Exception as e:
               st.error(f"Database error: {e}")
 
-  # ---------------------------------------------------------
-# 6. TAB 2: GUIDE PORTAL (MARK ENTRY + VIEW REVIEW COMMENTS)
 # ---------------------------------------------------------
-# GUIDE WORKFLOW: guide OTP login, guided-student mark entry, and panel-review comments.
+# 6. TAB 2: GUIDE PORTAL
+# ---------------------------------------------------------
 if tab_guide is not None:
   with tab_guide:
       if st.session_state.get("active_guide_erp") and time.time() - st.session_state.get("guide_login_at", time.time()) > 1800:
@@ -2481,7 +1931,6 @@ if tab_guide is not None:
                   "💬 View Review Comments",
               ])
 
-              # --- SUB-TAB 1: GUIDE MARK ENTRY (PANEL-STYLE SINGLE STUDENT VIEW) ---
               with g_tab_marks:
                   if not guide_open_global:
                       st.markdown('<div class="section-card-amber"><h3>🔒 Guide Mark Entry — Currently Closed</h3></div>', unsafe_allow_html=True)
@@ -2506,8 +1955,6 @@ if tab_guide is not None:
                           st.warning("Guide evaluation criteria have not been uploaded by Admin yet.")
                       else:
                           all_guide_marks = db.read_marks(is_guide=True)
-
-                          # Build compact roster summary for instant overview
                           g_roster_rows = []
                           g_student_lookup = {}
                           g_saved_count = 0
@@ -2610,7 +2057,6 @@ if tab_guide is not None:
                               else:
                                   st.button("🔒 Guide Locked", disabled=True, key="guide_locked_badge", use_container_width=True)
 
-                          # Quick filter & searchable single-student selector (same as Panel login)
                           g_all_count = len(g_roster_rows)
                           g_pending_count = sum(1 for r in g_roster_rows if "PENDING" in r["Status"])
                           gs_c1, gs_prev, gs_next, gs_c2 = st.columns([2.6, 0.55, 0.55, 1.3], vertical_alignment="bottom")
@@ -2648,31 +2094,17 @@ if tab_guide is not None:
                               g_cur_idx = g_filtered_regs.index(g_selected_reg)
 
                               def _g_go_prev(_k=g_sel_key, _regs=g_filtered_regs, _i=g_cur_idx):
-                                  """Move the guide portal selection to the previous guided student."""
                                   if _i > 0:
                                       st.session_state[_k] = _regs[_i - 1]
 
                               def _g_go_next(_k=g_sel_key, _regs=g_filtered_regs, _i=g_cur_idx):
-                                  """Move the guide portal selection to the next guided student."""
                                   if _i < len(_regs) - 1:
                                       st.session_state[_k] = _regs[_i + 1]
 
                               with gs_prev:
-                                  st.button(
-                                      "← Prev",
-                                      disabled=(g_cur_idx <= 0),
-                                      key=f"prev_{g_sel_key}",
-                                      on_click=_g_go_prev,
-                                      use_container_width=True,
-                                  )
+                                  st.button("← Prev", disabled=(g_cur_idx <= 0), key=f"prev_{g_sel_key}", on_click=_g_go_prev, use_container_width=True)
                               with gs_next:
-                                  st.button(
-                                      "Next →",
-                                      disabled=(g_cur_idx >= len(g_filtered_regs) - 1),
-                                      key=f"next_{g_sel_key}",
-                                      on_click=_g_go_next,
-                                      use_container_width=True,
-                                  )
+                                  st.button("Next →", disabled=(g_cur_idx >= len(_regs) - 1), key=f"next_{g_sel_key}", on_click=_g_go_next, use_container_width=True)
 
                               g_info = g_student_lookup[g_selected_reg]
                               reg_no = g_info["reg_no"]
@@ -2792,7 +2224,6 @@ if tab_guide is not None:
                                           disabled=is_guide_locked,
                                       )
 
-                                      # Clickable quick-fill chips
                                       gchip_c1, gchip_c2, gchip_c3, _ = st.columns([1.2, 1.8, 1.9, 3.1])
                                       gchip_clicked = None
                                       with gchip_c1:
@@ -2893,7 +2324,6 @@ if tab_guide is not None:
                                           st.success(f"Saved Guide marks for {reg_no} ({stu_name}).")
                                           st.rerun()
 
-              # --- SUB-TAB 2: VIEW REVIEW COMMENTS (ALL STUDENTS, NO MARKS SHOWN) ---
               with g_tab_comments:
                   st.markdown('<div class="section-card"><h3>💬 Panel Review Comments for Your Guided Students</h3></div>', unsafe_allow_html=True)
                   if guide_students.empty:
@@ -2961,10 +2391,9 @@ if tab_guide is not None:
           except Exception as e:
               st.error(f"Database error: {e}")
 
-  # ---------------------------------------------------------
+# ---------------------------------------------------------
 # 7. TAB 3: ADMIN SETUP, REVIEW SWITCHER, EMAILS & 4-MARK EXPORT
 # ---------------------------------------------------------
-# ADMIN WORKFLOW: administrator login, scheduling, review controls, imports, exports, and audit tools.
 if tab_admin is not None:
   with tab_admin:
       st.markdown('<div class="section-card"><h3>🔐 Administrator Authentication</h3></div>', unsafe_allow_html=True)
@@ -3018,8 +2447,6 @@ if tab_admin is not None:
               admin_actor = st.session_state.get("admin_user_saved", "admin")
               st.success("✅ Admin authenticated and connected to Supabase.")
 
-              # --- ADMIN SCHEDULER WORKSPACE (separate from marks/database workflow) ---
-# Scheduler workspace has separate tabs so scheduler actions do not mix with mark evaluation.
               st.markdown('<div class="section-card"><h3>📅 Academic Scheduling Workspace</h3></div>', unsafe_allow_html=True)
               sched_review_tab, sched_fat_tab, mark_eval_tab = st.tabs([
                   "🗂️ Review 1 & 2 Scheduler",
@@ -3031,11 +2458,6 @@ if tab_admin is not None:
               with sched_fat_tab:
                   _render_fat_scheduler()
               with mark_eval_tab:
-                  # All existing mark-evaluation administration actions are grouped here.
-                  # Switching tabs keeps the other workspace's controls out of view.
-
-                  # --- GLOBAL 4-MARK CONTROLS ---
-# Global evaluation settings: choose the active review and open/close guide entry.
                   st.markdown('<div class="section-card"><h3>🎛️ Global 4-Mark Evaluation Controls</h3></div>', unsafe_allow_html=True)
                   c_rev, c_guide = st.columns(2)
                   with c_rev:
@@ -3065,8 +2487,6 @@ if tab_admin is not None:
                               db.append_audit("GUIDE_ENTRY_ENABLED", admin_actor, "", "", "Enabled Guide Mark Entry")
                               st.rerun()
 
-                  # --- UPLOAD SCHEDULE & CRITERIA ---
-# Import workflow: upload schedule/rubric files, preview parsed data, then explicitly save to Supabase.
                   st.markdown(
                       f'<div class="section-card-amber"><h3>📂 Schedule &amp; Criteria Upload (Panel Rubric → {esc(active_review_global)})</h3></div>',
                       unsafe_allow_html=True,
@@ -3199,8 +2619,6 @@ if tab_admin is not None:
                               st.session_state.pop("pending_upload_preview", None)
                               st.rerun()
 
-                  # --- KPIs & CONSOLIDATED 4-MARK EXPORT ---
-# Reporting workflow: show live completion, pending submissions, consolidated marks, and unlock controls.
                   st.markdown('<div class="section-card-teal"><h3>📊 Master Exports &amp; Live Progress</h3></div>', unsafe_allow_html=True)
                   panels_df = db.read_panels()
                   students_master = db.read_students()
@@ -3233,7 +2651,6 @@ if tab_admin is not None:
                           st.cache_data.clear()
                           st.rerun()
 
-                  # --- PENDING / NOT POSTED TRACKER (ALL 4 EVALUATIONS) ---
                   st.markdown(
                       '<div class="section-card-amber"><h3>⏳ Not Posted / Pending Details — All 4 Evaluations</h3></div>',
                       unsafe_allow_html=True,
@@ -3242,7 +2659,6 @@ if tab_admin is not None:
                   guides_master = db.read_guides()
                   pending_sheets: dict[str, pd.DataFrame] = {}
 
-                  # 1–3. Pending Panels for Review 1, Review 2, Final Review
                   for rname in REVIEW_OPTIONS:
                       sub_r = db.read_submitted_panels(review_name=rname)
                       marks_r = db.read_marks(is_guide=False, review_name=rname)
@@ -3258,7 +2674,6 @@ if tab_admin is not None:
                       )
                       if not pend_r.empty:
                           def _r_counts(p_no_raw, _marks=marks_r):
-                              """Summarize review completion counts for the current panel/admin report."""
                               p_norm = norm_panel(p_no_raw)
                               tot_s = (
                                   int((students_master["Panel_No"].apply(norm_panel) == p_norm).sum())
@@ -3280,7 +2695,6 @@ if tab_admin is not None:
                           pend_r = pend_r[keep_cols]
                       pending_sheets[f"Pending_{rname.replace(' ', '_')}"] = pend_r
 
-                  # 4. Pending Guides (Guide Mark Entry)
                   guide_marks_all = db.read_marks(is_guide=True)
                   sub_g_norms = (
                       set(submitted_guide_df["Guide_ERP"].apply(norm_erp).tolist())
@@ -3302,7 +2716,6 @@ if tab_admin is not None:
                           )
 
                           def _g_counts(erp_raw):
-                              """Summarize guide evaluation completion counts for the current admin report."""
                               e_norm = norm_erp(erp_raw)
                               tot_s = int((stu_erp_series == e_norm).sum()) if not stu_erp_series.empty else 0
                               eval_s = (
@@ -3322,9 +2735,7 @@ if tab_admin is not None:
                       pend_g = pd.DataFrame()
                   pending_sheets["Pending_Guide"] = pend_g
 
-                  # Single Excel download containing all 4 pending lists
                   def _make_pending_excel(sheets_dict: dict[str, pd.DataFrame]) -> bytes:
-                      """Write the supplied pending-entry dataframes into one multi-sheet Excel workbook."""
                       buf = io.BytesIO()
                       with pd.ExcelWriter(buf, engine="openpyxl") as writer:
                           for sname, sdf in sheets_dict.items():
@@ -3341,7 +2752,6 @@ if tab_admin is not None:
                       key="dl_all_4_pending",
                   )
 
-                  # Interactive 4-tab viewer inside Admin
                   p_tab1, p_tab2, p_tab3, p_tab4 = st.tabs(
                       [
                           f"Review 1 ({len(pending_sheets['Pending_Review_1'])})",
@@ -3368,7 +2778,6 @@ if tab_admin is not None:
                   except Exception:
                       st.info("Consolidated 4-mark view will appear automatically once `guide_criteria` is uploaded.")
 
-                  # --- UNLOCK CONTROLS ---
                   if not submitted_df.empty:
                       st.markdown(f"#### Unlock a Submitted Panel ({active_review_global})")
                       u_p1, u_p2, u_p3 = st.columns([2, 2, 1])
