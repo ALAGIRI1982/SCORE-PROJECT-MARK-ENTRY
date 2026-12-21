@@ -1,7 +1,7 @@
 """VIT SCORE Dual-Stage Mark-Entry & DB-First Portal (app.py).
 
 Full standalone Streamlit application wired to db.py:
-1. Admin uploads master Guides & master Students files
+1. Admin uploads master Guides & master Students files (plus Admin-only Review/FAT Schedulers)
 2. Students submit project details in "Student Intake" (validated against master_students & guides)
 3. Admin approves staging rows, commits to students, exports verified Excel (.xlsx) & binds hash
 4. Scheduler generates review schedule PDF; Admin binds PDF SHA-256 hash
@@ -45,7 +45,12 @@ def apply_colorful_theme() -> None:
         [data-testid="stSidebar"] {
             background: linear-gradient(180deg, #102a43 0%, #1d3557 100%);
         }
-        [data-testid="stSidebar"] * {
+        [data-testid="stSidebar"] p,
+        [data-testid="stSidebar"] span,
+        [data-testid="stSidebar"] label,
+        [data-testid="stSidebar"] h1,
+        [data-testid="stSidebar"] h2,
+        [data-testid="stSidebar"] h3 {
             color: #f8fafc !important;
         }
         .score-hero {
@@ -247,8 +252,16 @@ def _render_hero_and_kpis(run_id: str, is_admin: bool) -> None:
     eligible_df = db.read_scheduler_eligible_students(run_id)
     summary_df = db.read_consolidated_summary(run_id)
 
-    pending_cnt = int((staging_df["validation_status"] == "PENDING_APPROVAL").sum()) if (not staging_df.empty and "validation_status" in staging_df.columns) else 0
-    held_cnt = int(staging_df["validation_status"].astype(str).str.startswith("HELD").sum()) if (not staging_df.empty and "validation_status" in staging_df.columns) else 0
+    pending_cnt = (
+        int((staging_df["validation_status"] == "PENDING_APPROVAL").sum())
+        if (not staging_df.empty and "validation_status" in staging_df.columns)
+        else 0
+    )
+    held_cnt = (
+        int(staging_df["validation_status"].astype(str).str.startswith("HELD").sum())
+        if (not staging_df.empty and "validation_status" in staging_df.columns)
+        else 0
+    )
     committed_cnt = len(eligible_df) if eligible_df is not None else 0
     summary_rows = len(summary_df) if summary_df is not None else 0
 
@@ -293,8 +306,58 @@ def _render_student_intake_tab(run_id: str) -> None:
             st.error(f"Held ({res['validation_status']}): {res['validation_notes']}")
 
 
+def _render_scheduler_section(run_id: str, mode: str) -> None:
+    st.markdown(f"#### {mode} Scheduler Runner")
+    semester = st.text_input("Semester", value="2026-27 FALL", key=f"sem_{mode}")
+    exam_title = st.text_input("Exam / Review Title", value=f"VIT SCORE {mode}", key=f"title_{mode}")
+    sub_upload = st.file_uploader(
+        "Verified Excel/CSV (optional; defaults to DB Excel export)",
+        type=["xlsx", "csv"],
+        key=f"sub_{mode}",
+    )
+    fac_upload = st.file_uploader("Faculty / Prior Workbook (optional)", type=["xlsx", "csv"], key=f"fac_{mode}")
+
+    if st.button(f"Run {mode} Pipeline", type="primary", key=f"run_{mode}"):
+        out_dir = Path(tempfile.mkdtemp(prefix=f"vit_score_{mode.lower()}_"))
+        adapter = _StreamlitSchedulerAdapter(out_dir)
+        if sub_upload is not None:
+            adapter.sub_file_path = _write_temp_upload(sub_upload, Path(sub_upload.name).suffix)
+        else:
+            p_xlsx = out_dir / f"{run_id}_verified_students.xlsx"
+            p_xlsx.write_bytes(db.build_verified_excel_bytes(run_id))
+            adapter.sub_file_path = str(p_xlsx)
+
+        if fac_upload is not None:
+            p_fac = _write_temp_upload(fac_upload, Path(fac_upload.name).suffix)
+            adapter.fac_file_path = p_fac
+            adapter.prior_wb_file_path = p_fac
+
+        try:
+            if mode == "FAT":
+                import fat_scheduler_backend as backend  # type: ignore
+
+                backend.run_pipeline(adapter, semester, exam_title)
+            else:
+                import review_scheduler_backend as backend  # type: ignore
+
+                backend.run_pipeline(adapter, semester, exam_title, mode)
+            st.success(f"{mode} pipeline completed. Output directory: {out_dir}")
+            pdf_files = sorted(out_dir.glob("*.pdf"))
+            for pdf_path in pdf_files:
+                pdf_bytes = pdf_path.read_bytes()
+                st.download_button(
+                    f"Download {pdf_path.name}",
+                    data=pdf_bytes,
+                    file_name=pdf_path.name,
+                    mime="application/pdf",
+                    key=f"dl_{mode}_{pdf_path.name}",
+                )
+        except Exception as exc:
+            st.error(f"Scheduler execution error: {exc}")
+
+
 def _render_admin_tab(run_id: str) -> str:
-    st.subheader("Admin Setup, Active Run Control, Master Uploads, Approval & PDF Binding")
+    st.subheader("Admin Setup, Active Run Control, Master Uploads, Schedulers & PDF Binding")
     admin_user = os.getenv("ADMIN_USER", "admin")
     admin_pass = os.getenv("ADMIN_PASS", "")
 
@@ -392,7 +455,14 @@ def _render_admin_tab(run_id: str) -> str:
             p_cnt = db.upsert_panels_df(run_id, panels_df, actor=admin_user)
             st.success(f"Bound PDF hash and upserted {p_cnt} panels (parsed {len(parsed_students_df)} student lines).")
 
-    st.markdown("### 4. Consolidated Summary")
+    st.markdown("### 4. Review & FAT Schedulers (Admin Only)")
+    sched_tab_r, sched_tab_f = st.tabs(["Review Scheduler", "FAT Scheduler"])
+    with sched_tab_r:
+        _render_scheduler_section(run_id, "Review-1")
+    with sched_tab_f:
+        _render_scheduler_section(run_id, "FAT")
+
+    st.markdown("### 5. Consolidated Summary")
     st.dataframe(db.read_consolidated_summary(run_id), use_container_width=True, hide_index=True)
     return run_id
 
@@ -445,7 +515,9 @@ def _render_otp_mark_entry(run_id: str, role: str) -> None:
         cols[0].write(f"**{reg}**")
         cols[1].write(row["student_name"])
         status = cols[2].selectbox("Status", ["PRESENT", "AB"], key=f"st_{role}_{reg}")
-        marks = cols[3].number_input("Marks", min_value=0.0, max_value=100.0, value=0.0, disabled=(status == "AB"), key=f"mk_{role}_{reg}")
+        marks = cols[3].number_input(
+            "Marks", min_value=0.0, max_value=100.0, value=0.0, disabled=(status == "AB"), key=f"mk_{role}_{reg}"
+        )
         lock = cols[4].checkbox("Lock", key=f"lk_{role}_{reg}")
         if st.button("Save", key=f"sv_{role}_{reg}"):
             if role == "Panel":
@@ -453,52 +525,6 @@ def _render_otp_mark_entry(run_id: str, role: str) -> None:
             else:
                 db.upsert_guide_mark(run_id, identifier, reg, status, None if status == "AB" else marks, "", email, lock=lock)
             st.success(f"Saved {reg}.")
-
-
-def _render_scheduler_tab(run_id: str, mode: str) -> None:
-    st.subheader(f"{mode} Scheduler Runner")
-    semester = st.text_input("Semester", value="2026-27 FALL", key=f"sem_{mode}")
-    exam_title = st.text_input("Exam / Review Title", value=f"VIT SCORE {mode}", key=f"title_{mode}")
-    sub_upload = st.file_uploader("Verified Excel/CSV (optional; defaults to DB Excel export)", type=["xlsx", "csv"], key=f"sub_{mode}")
-    fac_upload = st.file_uploader("Faculty / Prior Workbook (optional)", type=["xlsx", "csv"], key=f"fac_{mode}")
-
-    if st.button(f"Run {mode} Pipeline", type="primary", key=f"run_{mode}"):
-        out_dir = Path(tempfile.mkdtemp(prefix=f"vit_score_{mode.lower()}_"))
-        adapter = _StreamlitSchedulerAdapter(out_dir)
-        if sub_upload is not None:
-            adapter.sub_file_path = _write_temp_upload(sub_upload, Path(sub_upload.name).suffix)
-        else:
-            p_xlsx = out_dir / f"{run_id}_verified_students.xlsx"
-            p_xlsx.write_bytes(db.build_verified_excel_bytes(run_id))
-            adapter.sub_file_path = str(p_xlsx)
-
-        if fac_upload is not None:
-            p_fac = _write_temp_upload(fac_upload, Path(fac_upload.name).suffix)
-            adapter.fac_file_path = p_fac
-            adapter.prior_wb_file_path = p_fac
-
-        try:
-            if mode == "FAT":
-                import fat_scheduler_backend as backend  # type: ignore
-
-                backend.run_pipeline(adapter, semester, exam_title)
-            else:
-                import review_scheduler_backend as backend  # type: ignore
-
-                backend.run_pipeline(adapter, semester, exam_title, mode)
-            st.success(f"{mode} pipeline completed. Output directory: {out_dir}")
-            pdf_files = sorted(out_dir.glob("*.pdf"))
-            for pdf_path in pdf_files:
-                pdf_bytes = pdf_path.read_bytes()
-                st.download_button(
-                    f"Download {pdf_path.name}",
-                    data=pdf_bytes,
-                    file_name=pdf_path.name,
-                    mime="application/pdf",
-                    key=f"dl_{mode}_{pdf_path.name}",
-                )
-        except Exception as exc:
-            st.error(f"Scheduler execution error: {exc}")
 
 
 def _render_help_menu() -> None:
@@ -532,7 +558,7 @@ def main() -> None:
         st.markdown("### VIT SCORE")
         st.markdown(f"**Active Run:** `{run_id}`")
         st.markdown(f"**Access:** `{'Admin' if is_admin else 'Standard'}`")
-        st.caption("Active Run ID changes are restricted to Admin & DB-First.")
+        st.caption("Active Run ID & Schedulers are restricted to Admin & DB-First.")
 
     _render_hero_and_kpis(run_id, is_admin)
 
@@ -542,8 +568,6 @@ def main() -> None:
             "Student Intake",
             "Panel OTP Entry",
             "Guide OTP Entry",
-            "Review Scheduler",
-            "FAT Scheduler",
             "Help & Columns",
         ]
     )
@@ -556,10 +580,6 @@ def main() -> None:
     with tabs[3]:
         _render_otp_mark_entry(run_id, "Guide")
     with tabs[4]:
-        _render_scheduler_tab(run_id, "Review-1")
-    with tabs[5]:
-        _render_scheduler_tab(run_id, "FAT")
-    with tabs[6]:
         _render_help_menu()
 
 
