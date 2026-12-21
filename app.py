@@ -1,4 +1,4 @@
-"""VIT SCORE unified Streamlit portal with a single banner and high-contrast sidebar.
+"""VIT SCORE unified Streamlit portal with the latest banner and high-contrast sidebar.
 
 Run with: streamlit run app.py
 The two application modules remain separate pages and retain separate data stores.
@@ -34,13 +34,6 @@ st.markdown(
             radial-gradient(circle at 50% 92%, rgba(244, 63, 94, 0.14), transparent 44%),
             linear-gradient(145deg, #f5f7ff 0%, #eef2ff 48%, #fdf2f8 100%);
         color: var(--text-main);
-    }
-
-    /* Hide any duplicate sub-banners rendered inside embedded pages */
-    .vit-banner-wrap ~ div .vit-banner,
-    .vit-banner-wrap ~ div .vit-score-home,
-    .vit-banner-wrap ~ div [data-testid="stImage"]:first-child {
-        display: none;
     }
 
     /* Sidebar styling + high-contrast text overrides */
@@ -106,39 +99,50 @@ st.markdown(
         border-radius: 22px;
     }
 
-    /* Fallback single CSS banner if assets/vit_score_banner.png is not present */
+    /* Fallback single CSS banner with explicit white contrast */
     .vit-score-banner {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 1.5rem;
-        padding: 1.45rem 2rem;
+        padding: 1.5rem 2rem;
         border-radius: 22px;
         margin-bottom: 1.25rem;
-        color: #ffffff;
-        background: linear-gradient(125deg, #0f172a 0%, #1d4ed8 32%, #7c3aed 66%, #db2777 100%);
+        color: #ffffff !important;
+        background: linear-gradient(125deg, #0b132b 0%, #1d4ed8 35%, #7c3aed 68%, #db2777 100%);
         box-shadow: 0 16px 38px rgba(30, 27, 75, 0.22);
-        border: 1px solid rgba(255, 255, 255, 0.28);
+        border: 1px solid rgba(255, 255, 255, 0.32);
+    }
+    .vit-score-banner,
+    .vit-score-banner h1,
+    .vit-score-banner p,
+    .vit-score-banner div,
+    .vit-score-banner strong {
+        color: #ffffff !important;
     }
     .vit-score-banner h1 {
-        color: #ffffff !important;
-        font-size: 1.85rem;
+        font-size: 2rem;
         font-weight: 800;
         margin: 0;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
     }
     .vit-banner-sub {
+        font-size: 0.94rem;
+        margin: 0.3rem 0 0 0;
         color: #f1f5f9 !important;
-        font-size: 0.92rem;
-        margin: 0.25rem 0 0 0;
     }
     .vit-banner-meta {
         flex-shrink: 0;
         text-align: right;
-        font-size: 0.82rem;
-        padding: 0.65rem 1rem;
+        font-size: 0.84rem;
+        line-height: 1.45;
+        padding: 0.7rem 1.05rem;
         border-radius: 14px;
-        background: rgba(15, 23, 42, 0.45);
-        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgba(9, 13, 30, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.28);
+    }
+    .vit-banner-meta strong {
+        color: #fde047 !important;
     }
 
     /* Glassy cards and buttons */
@@ -172,7 +176,7 @@ else:
           <div>
             <h1>VIT SCORE</h1>
             <p class="vit-banner-sub">
-              Vellore Institute of Technology &bull; School of Computer Science and Engineering &amp; Information Systems
+              School of Computer Science &amp; Engineering &amp; Information Systems &bull; Project Portal
             </p>
           </div>
           <div class="vit-banner-meta">
