@@ -55,7 +55,7 @@ st.markdown(
         backdrop-filter: blur(12px);
     }
 
-    /* High-contrast sidebar + st.navigation section header override */
+    /* High-contrast sidebar + st.navigation + headings + collapse control */
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #0b1126 0%, #1b1749 55%, #2d0f3e 100%) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.16);
@@ -75,6 +75,15 @@ st.markdown(
         letter-spacing: 0.09em !important;
         opacity: 1 !important;
     }
+    [data-testid="stSidebar"] h1,
+    [data-testid="stSidebar"] h2,
+    [data-testid="stSidebar"] h3,
+    [data-testid="stSidebar"] [data-testid="stHeading"],
+    [data-testid="stSidebar"] [data-testid="stHeading"] *,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h1,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
     [data-testid="stSidebar"] [data-testid="stSidebarNav"] p,
     [data-testid="stSidebar"] [data-testid="stSidebarNav"] span,
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"],
@@ -82,11 +91,18 @@ st.markdown(
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"],
     [data-testid="stSidebar"] [data-testid="stWidgetLabel"] *,
     [data-testid="stSidebar"] [data-testid="stRadio"] label,
-    [data-testid="stSidebar"] [data-testid="stRadio"] label *,
-    [data-testid="stSidebarCollapseButton"] svg {
+    [data-testid="stSidebar"] [data-testid="stRadio"] label * {
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
-        fill: #ffffff !important;
+        opacity: 1 !important;
+    }
+    [data-testid="stSidebarCollapseButton"],
+    [data-testid="stSidebarCollapseButton"] button,
+    [data-testid="stSidebarCollapseButton"] svg,
+    [data-testid="stSidebar"] [data-testid="baseButton-headerNoPadding"] svg,
+    [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] svg {
+        color: #f8fafc !important;
+        fill: #f8fafc !important;
         opacity: 1 !important;
     }
     [data-testid="stSidebar"] [data-testid="stSidebarNavLink"] {
