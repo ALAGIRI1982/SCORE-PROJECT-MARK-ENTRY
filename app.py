@@ -27,7 +27,87 @@ import streamlit as st
 
 import db
 
-st.set_page_config(page_title="VIT SCORE Mark-Entry & DB-First Portal", layout="wide")
+st.set_page_config(
+    page_title="VIT SCORE Mark-Entry & DB-First Portal",
+    page_icon="🎓",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+def apply_colorful_theme() -> None:
+    st.markdown(
+        """
+        <style>
+        .stApp {
+            background: linear-gradient(135deg, #f4f7ff 0%, #eefaf6 55%, #fff8eb 100%);
+        }
+        [data-testid="stSidebar"] {
+            background: linear-gradient(180deg, #102a43 0%, #1d3557 100%);
+        }
+        [data-testid="stSidebar"] * {
+            color: #f8fafc !important;
+        }
+        .score-hero {
+            background: linear-gradient(90deg, #0f766e 0%, #1d4ed8 55%, #7c3aed 100%);
+            color: #ffffff;
+            padding: 1.1rem 1.4rem;
+            border-radius: 14px;
+            margin-bottom: 1rem;
+            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+        }
+        .score-hero h2 {
+            margin: 0;
+            font-size: 1.4rem;
+            font-weight: 700;
+        }
+        .score-hero p {
+            margin: 0.25rem 0 0;
+            opacity: 0.94;
+            font-size: 0.9rem;
+        }
+        .run-pill {
+            display: inline-block;
+            background: rgba(255, 255, 255, 0.18);
+            border: 1px solid rgba(255, 255, 255, 0.38);
+            padding: 0.22rem 0.7rem;
+            border-radius: 999px;
+            font-size: 0.84rem;
+            font-weight: 600;
+        }
+        [data-testid="stMetric"] {
+            background: #ffffff;
+            border: 1px solid #dbeafe;
+            border-left: 5px solid #2563eb;
+            border-radius: 12px;
+            padding: 0.7rem 0.95rem;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+        }
+        .stButton > button[kind="primary"] {
+            background: linear-gradient(90deg, #0d9488, #2563eb);
+            border: none;
+            color: #ffffff;
+            font-weight: 600;
+            border-radius: 10px;
+        }
+        .stTabs [data-baseweb="tab-list"] {
+            gap: 6px;
+        }
+        .stTabs [data-baseweb="tab"] {
+            background: #ffffff;
+            border-radius: 10px 10px 0 0;
+            padding: 8px 14px;
+            border: 1px solid #e2e8f0;
+            font-weight: 600;
+        }
+        .stTabs [aria-selected="true"] {
+            background: #1d4ed8 !important;
+            color: #ffffff !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def extract_erp_from_guide_text(text_val: str | None) -> str:
@@ -147,6 +227,38 @@ def _write_temp_upload(uploaded: Any, suffix: str) -> str:
     return tmp.name
 
 
+def _render_hero_and_kpis(run_id: str, is_admin: bool) -> None:
+    mode = "ADMIN (Read/Write)" if is_admin else "STANDARD VIEW"
+    st.markdown(
+        f"""
+        <div class="score-hero">
+            <h2>VIT SCORE — Dual-Portal System (DB-First)</h2>
+            <p>
+                <span class="run-pill">Active Run: {run_id}</span>
+                &nbsp;&nbsp;
+                <span class="run-pill">Access: {mode}</span>
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    staging_df = db.read_staging(run_id)
+    eligible_df = db.read_scheduler_eligible_students(run_id)
+    summary_df = db.read_consolidated_summary(run_id)
+
+    pending_cnt = int((staging_df["validation_status"] == "PENDING_APPROVAL").sum()) if (not staging_df.empty and "validation_status" in staging_df.columns) else 0
+    held_cnt = int(staging_df["validation_status"].astype(str).str.startswith("HELD").sum()) if (not staging_df.empty and "validation_status" in staging_df.columns) else 0
+    committed_cnt = len(eligible_df) if eligible_df is not None else 0
+    summary_rows = len(summary_df) if summary_df is not None else 0
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Active Run", run_id)
+    c2.metric("Committed Roster", committed_cnt)
+    c3.metric("Pending Staging", pending_cnt)
+    c4.metric("Held / Summary Rows", f"{held_cnt} / {summary_rows}")
+
+
 def _render_student_intake_tab(run_id: str) -> None:
     st.subheader("Student Project Intake (Validated Against Admin Master Files)")
     st.caption("Enter your pre-registered Reg_No and project details. Unregistered or LEFT/WITHDRAWN records are held.")
@@ -155,7 +267,10 @@ def _render_student_intake_tab(run_id: str) -> None:
     master_info = db.lookup_master_student(reg_no) if reg_no else None
     if reg_no:
         if master_info:
-            st.success(f"Matched Master: {master_info['student_name']} ({master_info['programme']}) — Status: {master_info['enrollment_status']}")
+            st.success(
+                f"Matched Master: {master_info['student_name']} ({master_info['programme']}) — "
+                f"Status: {master_info['enrollment_status']}"
+            )
         else:
             st.warning("Reg_No not found in Admin master_students list yet.")
 
@@ -163,7 +278,7 @@ def _render_student_intake_tab(run_id: str) -> None:
     proj_title = st.text_input("Project Title")
     guide_erp = st.text_input("Guide ERP", placeholder="e.g., ERP1045").strip().upper()
 
-    if st.button("Submit Project Details for Verification"):
+    if st.button("Submit Project Details for Verification", type="primary"):
         res = db.submit_student_intake(
             run_id,
             reg_no=reg_no,
@@ -178,22 +293,43 @@ def _render_student_intake_tab(run_id: str) -> None:
             st.error(f"Held ({res['validation_status']}): {res['validation_notes']}")
 
 
-def _render_admin_tab(run_id: str) -> None:
-    st.subheader("Admin Setup, Master Uploads, Approval & PDF Binding")
+def _render_admin_tab(run_id: str) -> str:
+    st.subheader("Admin Setup, Active Run Control, Master Uploads, Approval & PDF Binding")
     admin_user = os.getenv("ADMIN_USER", "admin")
     admin_pass = os.getenv("ADMIN_PASS", "")
 
     if not st.session_state.get("admin_authed"):
-        u = st.text_input("Admin Username")
-        p = st.text_input("Admin Password", type="password")
-        if st.button("Login as Admin"):
-            if admin_pass and u == admin_user and p == admin_pass:
-                st.session_state["admin_authed"] = True
-                db.log_audit(actor=u, action="ADMIN_LOGIN", run_id=run_id)
+        with st.form("admin_login_form"):
+            u = st.text_input("Admin Username")
+            p = st.text_input("Admin Password", type="password")
+            if st.form_submit_button("Login as Admin", type="primary"):
+                if admin_pass and u == admin_user and p == admin_pass:
+                    st.session_state["admin_authed"] = True
+                    db.log_audit(actor=u, action="ADMIN_LOGIN", run_id=run_id)
+                    st.rerun()
+                else:
+                    st.error("Invalid credentials or ADMIN_PASS not set.")
+        return run_id
+
+    top_l, top_r = st.columns([4, 1])
+    top_l.success(f"Logged in as `{admin_user}`.")
+    if top_r.button("Logout"):
+        st.session_state["admin_authed"] = False
+        st.rerun()
+
+    st.markdown("### 0. Active Run ID Control (Admin Only)")
+    with st.form("admin_active_run_form"):
+        new_run_id = st.text_input("Active Run ID", value=run_id).strip()
+        new_review_cycle = st.text_input("Review Cycle", value=db.get_setting("ACTIVE_REVIEW", "Review-1")).strip() or "Review-1"
+        if st.form_submit_button("Set Active Run", type="primary"):
+            if new_run_id:
+                db.ensure_review_run(new_run_id, new_review_cycle)
+                db.set_setting("ACTIVE_REVIEW", new_review_cycle)
+                db.set_setting("ACTIVE_RUN_ID", new_run_id)
+                db.log_audit(actor=admin_user, action="SET_ACTIVE_RUN", target_id=new_run_id, run_id=new_run_id)
+                st.session_state["active_run_id"] = new_run_id
+                st.success(f"Active run updated to: {new_run_id}")
                 st.rerun()
-            else:
-                st.error("Invalid credentials or ADMIN_PASS not set.")
-        return
 
     st.markdown("### 1. Upload Master Guides & Master Students Files")
     c_g, c_s = st.columns(2)
@@ -203,6 +339,7 @@ def _render_admin_tab(run_id: str) -> None:
             gdf = _read_tabular_upload(guide_file)
             cnt = db.upsert_guides_df(gdf, actor=admin_user)
             st.success(f"Upserted {cnt} guides.")
+            st.rerun()
 
     with c_s:
         master_student_file = st.file_uploader("Students Master File (CSV/XLSX)", type=["csv", "xlsx"], key="admin_students_master")
@@ -210,6 +347,7 @@ def _render_admin_tab(run_id: str) -> None:
             mdf = _read_tabular_upload(master_student_file)
             cnt = db.upsert_master_students_df(mdf, actor=admin_user)
             st.success(f"Upserted {cnt} master students.")
+            st.rerun()
 
     st.markdown("### 2. Approve Student Intake Staging & Commit to `students`")
     staging_df = db.read_staging(run_id)
@@ -223,12 +361,13 @@ def _render_admin_tab(run_id: str) -> None:
 
         override_text = st.text_input("Override Reg_Nos (comma-separated, e.g. for LEFT/WITHDRAWN exceptions)")
         override_reason = st.text_input("Override Reason", value="Approved academic exception")
-        if st.button("Commit APPROVED Roster to `students` Table"):
+        if st.button("Commit APPROVED Roster to `students` Table", type="primary"):
             regs = [x.strip() for x in override_text.split(",") if x.strip()]
             committed = db.commit_approved_staging_to_students(
                 run_id, actor=admin_user, override_reg_nos=regs, override_reason=override_reason
             )
             st.success(f"Committed {committed} students into run {run_id}.")
+            st.rerun()
 
     st.markdown("### 3. Export Verified Excel (.xlsx) Snapshot & Bind PDF Hash")
     excel_bytes = db.build_verified_excel_bytes(run_id)
@@ -255,6 +394,7 @@ def _render_admin_tab(run_id: str) -> None:
 
     st.markdown("### 4. Consolidated Summary")
     st.dataframe(db.read_consolidated_summary(run_id), use_container_width=True, hide_index=True)
+    return run_id
 
 
 def _render_otp_mark_entry(run_id: str, role: str) -> None:
@@ -322,7 +462,7 @@ def _render_scheduler_tab(run_id: str, mode: str) -> None:
     sub_upload = st.file_uploader("Verified Excel/CSV (optional; defaults to DB Excel export)", type=["xlsx", "csv"], key=f"sub_{mode}")
     fac_upload = st.file_uploader("Faculty / Prior Workbook (optional)", type=["xlsx", "csv"], key=f"fac_{mode}")
 
-    if st.button(f"Run {mode} Pipeline", key=f"run_{mode}"):
+    if st.button(f"Run {mode} Pipeline", type="primary", key=f"run_{mode}"):
         out_dir = Path(tempfile.mkdtemp(prefix=f"vit_score_{mode.lower()}_"))
         adapter = _StreamlitSchedulerAdapter(out_dir)
         if sub_upload is not None:
@@ -347,6 +487,16 @@ def _render_scheduler_tab(run_id: str, mode: str) -> None:
 
                 backend.run_pipeline(adapter, semester, exam_title, mode)
             st.success(f"{mode} pipeline completed. Output directory: {out_dir}")
+            pdf_files = sorted(out_dir.glob("*.pdf"))
+            for pdf_path in pdf_files:
+                pdf_bytes = pdf_path.read_bytes()
+                st.download_button(
+                    f"Download {pdf_path.name}",
+                    data=pdf_bytes,
+                    file_name=pdf_path.name,
+                    mime="application/pdf",
+                    key=f"dl_{mode}_{pdf_path.name}",
+                )
         except Exception as exc:
             st.error(f"Scheduler execution error: {exc}")
 
@@ -369,14 +519,22 @@ def _render_help_menu() -> None:
 
 
 def main() -> None:
+    apply_colorful_theme()
     db.ensure_schema()
-    st.title("VIT SCORE Dual-Portal System (DB-First)")
 
-    run_id = st.sidebar.text_input("Active Run ID", value=db.get_setting("ACTIVE_RUN_ID", "SCORE_2026_R1"))
-    if st.sidebar.button("Set Active Run"):
-        db.ensure_review_run(run_id, db.get_setting("ACTIVE_REVIEW", "Review-1"))
-        db.set_setting("ACTIVE_RUN_ID", run_id)
-        st.sidebar.success(f"Active run: {run_id}")
+    if "active_run_id" not in st.session_state:
+        st.session_state["active_run_id"] = db.get_setting("ACTIVE_RUN_ID", "SCORE_2026_R1")
+
+    run_id = st.session_state["active_run_id"]
+    is_admin = bool(st.session_state.get("admin_authed", False))
+
+    with st.sidebar:
+        st.markdown("### VIT SCORE")
+        st.markdown(f"**Active Run:** `{run_id}`")
+        st.markdown(f"**Access:** `{'Admin' if is_admin else 'Standard'}`")
+        st.caption("Active Run ID changes are restricted to Admin & DB-First.")
+
+    _render_hero_and_kpis(run_id, is_admin)
 
     tabs = st.tabs(
         [
@@ -390,7 +548,7 @@ def main() -> None:
         ]
     )
     with tabs[0]:
-        _render_admin_tab(run_id)
+        run_id = _render_admin_tab(run_id)
     with tabs[1]:
         _render_student_intake_tab(run_id)
     with tabs[2]:
