@@ -5,7 +5,7 @@ Full standalone Streamlit application wired to db.py:
 2. Students submit project details in "Student Intake" (validated against master_students & guides)
 3. Admin approves staging rows, commits to students, exports verified Excel (.xlsx) & binds hash
 4. Scheduler generates review schedule PDF; Admin binds PDF SHA-256 hash
-5. Panel & Guide OTP mark entry (with AB NULL-mark support & lock state)
+5. Panel & Guide OTP mark entry (with AB NULL-mark support & lock state) + Help & Columns under Guide
 """
 
 from __future__ import annotations
@@ -467,6 +467,23 @@ def _render_admin_tab(run_id: str) -> str:
     return run_id
 
 
+def _render_help_menu() -> None:
+    st.subheader("Help & Column Reference Guide")
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {"Table": "guides", "Columns": "Guide_ERP, Guide_Name, Guide_Email, is_active"},
+                {"Table": "master_students", "Columns": "Reg_No, Student_Name, Programme, Enrollment_Status"},
+                {"Table": "student_intake_staging", "Columns": "run_id, reg_no, project_type, project_title, guide_erp, validation_status"},
+                {"Table": "students", "Columns": "run_id, reg_no, student_name, programme, project_title, panel_no, guide_erp, eligibility_override"},
+                {"Table": "panel_marks / guide_marks", "Columns": "run_id, panel_no/guide_erp, reg_no, status, total_marks (NULL for AB), locked"},
+            ]
+        ),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+
 def _render_otp_mark_entry(run_id: str, role: str) -> None:
     st.subheader(f"{role} OTP Mark Entry")
     if role == "Guide" and db.get_setting("GUIDE_ENTRY_ENABLED", "true").lower() != "true":
@@ -493,11 +510,19 @@ def _render_otp_mark_entry(run_id: str, role: str) -> None:
             st.error("Invalid or expired OTP.")
 
     if not st.session_state.get(session_key):
+        if role == "Guide":
+            st.divider()
+            with st.expander("Help & Columns Reference"):
+                _render_help_menu()
         return
 
     students_df = db.read_scheduler_eligible_students(run_id)
     if students_df.empty:
         st.warning("No eligible students found for this run.")
+        if role == "Guide":
+            st.divider()
+            with st.expander("Help & Columns Reference"):
+                _render_help_menu()
         return
 
     scoped = (
@@ -507,6 +532,10 @@ def _render_otp_mark_entry(run_id: str, role: str) -> None:
     )
     if scoped.empty:
         st.info(f"No students mapped to {identifier} in run {run_id}.")
+        if role == "Guide":
+            st.divider()
+            with st.expander("Help & Columns Reference"):
+                _render_help_menu()
         return
 
     for _, row in scoped.iterrows():
@@ -526,22 +555,10 @@ def _render_otp_mark_entry(run_id: str, role: str) -> None:
                 db.upsert_guide_mark(run_id, identifier, reg, status, None if status == "AB" else marks, "", email, lock=lock)
             st.success(f"Saved {reg}.")
 
-
-def _render_help_menu() -> None:
-    st.subheader("Help & Column Reference Guide")
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {"Table": "guides", "Columns": "Guide_ERP, Guide_Name, Guide_Email, is_active"},
-                {"Table": "master_students", "Columns": "Reg_No, Student_Name, Programme, Enrollment_Status"},
-                {"Table": "student_intake_staging", "Columns": "run_id, reg_no, project_type, project_title, guide_erp, validation_status"},
-                {"Table": "students", "Columns": "run_id, reg_no, student_name, programme, project_title, panel_no, guide_erp, eligibility_override"},
-                {"Table": "panel_marks / guide_marks", "Columns": "run_id, panel_no/guide_erp, reg_no, status, total_marks (NULL for AB), locked"},
-            ]
-        ),
-        use_container_width=True,
-        hide_index=True,
-    )
+    if role == "Guide":
+        st.divider()
+        with st.expander("Help & Columns Reference"):
+            _render_help_menu()
 
 
 def main() -> None:
@@ -568,7 +585,6 @@ def main() -> None:
             "Student Intake",
             "Panel OTP Entry",
             "Guide OTP Entry",
-            "Help & Columns",
         ]
     )
     with tabs[0]:
@@ -579,8 +595,6 @@ def main() -> None:
         _render_otp_mark_entry(run_id, "Panel")
     with tabs[3]:
         _render_otp_mark_entry(run_id, "Guide")
-    with tabs[4]:
-        _render_help_menu()
 
 
 if __name__ == "__main__":
