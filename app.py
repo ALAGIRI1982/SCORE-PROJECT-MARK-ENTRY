@@ -1,11 +1,9 @@
 """VIT SCORE unified Streamlit portal — single banner, reliable logo, high contrast.
 
 Run with: streamlit run app.py
-The two application modules remain separate pages and retain separate data stores.
 """
-import base64
-import mimetypes
 from pathlib import Path
+from PIL import Image
 import streamlit as st
 
 st.set_page_config(
@@ -19,7 +17,6 @@ st.session_state["_unified_banner_active"] = True
 
 
 def _find_logo_path() -> Path | None:
-    """Locate the official VIT logo file across common project paths."""
     for candidate in (
         Path("assets/logo_2.jpg"),
         Path("assets/logo.jpg"),
@@ -33,17 +30,7 @@ def _find_logo_path() -> Path | None:
     return None
 
 
-def _load_logo_data_uri(logo_path: Path | None) -> str:
-    """Return a data URI for optional CSS/HTML use."""
-    if logo_path is None:
-        return ""
-    mime = mimetypes.guess_type(logo_path.name)[0] or "image/jpeg"
-    encoded = base64.b64encode(logo_path.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{encoded}"
-
-
 logo_path = _find_logo_path()
-_ = _load_logo_data_uri(logo_path)
 
 st.markdown(
     """
@@ -71,13 +58,10 @@ st.markdown(
         backdrop-filter: blur(12px);
     }
 
-    /* High-contrast sidebar + st.navigation + headings + collapse control */
+    /* High-contrast sidebar */
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #0b1126 0%, #1b1749 55%, #2d0f3e 100%) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.16);
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarNav"] {
-        padding-top: 0.6rem;
     }
     [data-testid="stSidebar"] [data-testid="stSidebarNav"] > ul > div:first-child,
     [data-testid="stSidebar"] [data-testid="stSidebarNav"] li:first-child > div,
@@ -137,10 +121,8 @@ st.markdown(
         box-shadow: 0 6px 18px rgba(9, 13, 30, 0.45);
     }
 
-    /* Single aurora banner container via Streamlit vertical block marker */
-    .vit-banner-anchor {
-        display: none;
-    }
+    /* Single aurora banner */
+    .vit-banner-anchor { display: none; }
     [data-testid="stVerticalBlock"]:has(.vit-banner-anchor) {
         background: linear-gradient(125deg, #090f24 0%, #1d4ed8 38%, #7c3aed 72%, #be185d 100%);
         background-size: 200% 200%;
@@ -156,22 +138,14 @@ st.markdown(
         50%  { background-position: 100% 50%; }
         100% { background-position: 0% 50%; }
     }
-    .vit-logo-card {
+    [data-testid="stVerticalBlock"]:has(.vit-banner-anchor) [data-testid="stImage"] img {
         background: #ffffff;
-        border-radius: 16px;
-        padding: 8px 12px;
-        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 76px;
-    }
-    .vit-logo-card [data-testid="stImage"],
-    .vit-logo-card img {
-        max-height: 68px !important;
+        border-radius: 14px;
+        padding: 6px 10px;
+        max-height: 82px;
         width: auto !important;
-        object-fit: contain !important;
-        margin: 0 auto !important;
+        object-fit: contain;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
     }
     .vit-kicker {
         display: inline-block;
@@ -248,18 +222,16 @@ st.markdown(
 
 with st.container():
     st.markdown('<span class="vit-banner-anchor"></span>', unsafe_allow_html=True)
-    col_logo, col_title, col_status = st.columns([1.8, 6.2, 2.5], vertical_alignment="center")
+    col_logo, col_title, col_status = st.columns([2.2, 5.8, 2.5], vertical_alignment="center")
 
     with col_logo:
-        st.markdown('<div class="vit-logo-card">', unsafe_allow_html=True)
         if logo_path is not None:
-            st.image(str(logo_path), use_container_width=True)
+            st.image(Image.open(logo_path), use_container_width=True)
         else:
             st.markdown(
-                '<div style="font-weight:800;font-size:1.35rem;color:#0f172a;">VIT</div>',
+                '<div style="background:#fff;color:#0f172a;font-weight:800;padding:12px 16px;border-radius:14px;display:inline-block;">VIT</div>',
                 unsafe_allow_html=True,
             )
-        st.markdown("</div>", unsafe_allow_html=True)
 
     with col_title:
         st.markdown(
