@@ -838,7 +838,7 @@ st.markdown(
     [data-testid="stDataFrame"] {
         border: 2px solid #c4b5fd;
         border-radius: 12px;
-        overflow: hidden;
+        overflow: visible !important;
         background: #ffffff;
     }
     div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
