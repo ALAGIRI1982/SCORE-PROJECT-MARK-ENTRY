@@ -53,6 +53,18 @@ st.markdown(
         color: var(--text-main);
     }
 
+    [data-testid="stMainBlockContainer"],
+    [data-testid="stVerticalBlock"] {
+        min-height: 0;
+    }
+
+    [data-testid="stDataFrame"] {
+        border: 2px solid #c4b5fd;
+        border-radius: 12px;
+        overflow: clip;
+        background: #ffffff;
+    }
+
     [data-testid="stHeader"] {
         background: rgba(255, 255, 255, 0.65);
         backdrop-filter: blur(12px);
@@ -273,4 +285,9 @@ page = st.navigation(
     },
     position="sidebar",
 )
+
+# Reset transient upload/save flags when navigating away from Project Evaluation
+if page != evaluation_page:
+    st.session_state["saving_upload_preview"] = False
+
 page.run()
