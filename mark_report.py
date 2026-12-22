@@ -841,10 +841,15 @@ st.markdown(
         overflow: visible !important;
         background: #ffffff;
     }
+    div[data-testid="stHorizontalBlock"] [data-testid="column"] {
+        min-width: 0 !important;
+        overflow: visible !important;
+    }
     div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
         min-height: 34px;
         padding: 4px 12px !important;
         font-size: 0.86rem !important;
+        max-width: 100% !important;
     }
     /* Hide the overlapping 'Press Enter to submit form' hint inside number inputs */
     [data-testid="InputInstructions"] {
@@ -3137,6 +3142,14 @@ if tab_admin is not None:
                           except Exception as parse_err:
                               st.error(f"Parsing failed: {parse_err}")
 
+                  last_save = st.session_state.get("last_save_status")
+                  if last_save:
+                      lvl, msg = last_save
+                      if lvl == "success":
+                          st.success(msg)
+                      else:
+                          st.error(msg)
+
                   preview_data = st.session_state.get("pending_upload_preview")
                   if preview_data:
                       preview_review = preview_data.get("review_name", active_review_global)
@@ -3174,17 +3187,21 @@ if tab_admin is not None:
                               disabled=mismatch,
                               key=f"confirm_save_preview_{active_review_global}",
                           ):
-                              if preview_data["panels_df"] is not None:
-                                  db.replace_table_df("panels", preview_data["panels_df"])
-                              if preview_data["students_df"] is not None:
-                                  db.replace_table_df("students", preview_data["students_df"])
-                              if preview_data["panel_criteria_df"] is not None:
-                                  db.replace_table_df("panel_criteria", preview_data["panel_criteria_df"], review_name=active_review_global)
-                              if preview_data["guide_criteria_df"] is not None:
-                                  db.replace_table_df("guide_criteria", preview_data["guide_criteria_df"])
-                              db.append_audit("MASTER_DATA_UPLOADED", admin_actor, "", "", f"Review={active_review_global}")
-                              st.session_state.pop("pending_upload_preview", None)
-                              st.success("✅ Saved to Supabase and rebuilt Excel-style SQL views!")
+                              try:
+                                  with st.spinner("Saving to Supabase and rebuilding SQL views..."):
+                                      if preview_data["panels_df"] is not None:
+                                          db.replace_table_df("panels", preview_data["panels_df"])
+                                      if preview_data["students_df"] is not None:
+                                          db.replace_table_df("students", preview_data["students_df"])
+                                      if preview_data["panel_criteria_df"] is not None:
+                                          db.replace_table_df("panel_criteria", preview_data["panel_criteria_df"], review_name=active_review_global)
+                                      if preview_data["guide_criteria_df"] is not None:
+                                          db.replace_table_df("guide_criteria", preview_data["guide_criteria_df"])
+                                      db.append_audit("MASTER_DATA_UPLOADED", admin_actor, "", "", f"Review={active_review_global}")
+                                  st.session_state.pop("pending_upload_preview", None)
+                                  st.session_state["last_save_status"] = ("success", "✅ Saved to Supabase and rebuilt Excel-style SQL views!")
+                              except Exception as save_err:
+                                  st.session_state["last_save_status"] = ("error", f"❌ Save failed: {type(save_err).__name__}: {save_err}")
                               st.rerun()
                       with sv2:
                           if st.button("❌ Discard Preview", use_container_width=True, key=f"discard_preview_{active_review_global}"):
