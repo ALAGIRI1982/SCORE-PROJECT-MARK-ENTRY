@@ -3160,12 +3160,19 @@ if tab_admin is not None:
                           st.markdown("**Students Preview:**")
                           st.dataframe(preview_data["students_df"].head(20), use_container_width=True, hide_index=True)
 
+                      mismatch = (preview_review != active_review_global)
+                      if mismatch:
+                          st.warning(
+                              f"Preview review ({preview_review}) does not match Active Panel Review ({active_review_global}). "
+                              "Re-run Step 1 after updating Active Panel Review, or discard this preview."
+                          )
                       sv1, sv2 = st.columns([2, 1])
                       with sv1:
                           if st.button(
                               "💾 Step 2: Confirm & Save to Supabase (Auto-Rebuilds SQL Views)",
                               type="primary", use_container_width=True,
-                              disabled=(preview_review != active_review_global),
+                              disabled=mismatch,
+                              key=f"confirm_save_preview_{active_review_global}",
                           ):
                               if preview_data["panels_df"] is not None:
                                   db.replace_table_df("panels", preview_data["panels_df"])
@@ -3180,7 +3187,7 @@ if tab_admin is not None:
                               st.success("✅ Saved to Supabase and rebuilt Excel-style SQL views!")
                               st.rerun()
                       with sv2:
-                          if st.button("❌ Discard Preview", use_container_width=True):
+                          if st.button("❌ Discard Preview", use_container_width=True, key=f"discard_preview_{active_review_global}"):
                               st.session_state.pop("pending_upload_preview", None)
                               st.rerun()
 
