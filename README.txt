@@ -379,18 +379,40 @@ rewrite wording, insert hyphens, or change existing punctuation.
 
 In Student Project Portal:
 1. Enter the title and other project details.
-2. Click Preview Title. Read the standardized title just below the title box.
-3. Click Submit Project. If the formatted title has changed since the last
-   preview, the portal shows the new preview and requires confirmation again.
-   All existing PDF, eligibility, submission and guide selection checks apply.
-4. The backend formats the title again before storing it in project_submissions.
-   The project receipt, Student Submission File and schedules generated from
-   that file use this stored title.
+2. Click Preview Title & Domain. Read the standardized title and domain.
+3. Click Submit Project. If either standardized value has changed since the
+   last preview, the portal shows both new values and requires confirmation
+   again. All existing PDF, eligibility, submission and guide selection
+   checks apply.
+4. The backend formats both values again before storing them in
+   project_submissions. The project receipt and Student Submission File use
+   these stored values; schedules generated from that file use the stored title.
 
 Existing submissions, old imports and external scheduler inputs are not
 rewritten. Add domain-specific technical spellings to project_title_format.py
 as needed. No database migration is required.
-Offline checks: 46 focused tests pass, including preview/save checks and a
+Offline checks: 51 focused tests pass, including preview/save checks and a
 mocked database write. The preceding 73-test regression suite retains its
 same 2 failures and 11 errors. Live UI and database behavior have not been
 tested here.
+
+## Free-text Project Domain Autocorrection
+Students continue to type their own domains, including combinations. The
+Preview Title & Domain button uses the same deterministic formatter as the
+backend. Known spelling variants, abbreviations and common explicit typos
+are corrected using an editable dictionary in project_domain_format.py.
+Examples:
+  ml                         -> Machine Learning
+  ml with depp laerning       -> Machine Learning with Deep Learning
+  AI AND ML                  -> Artificial Intelligence and Machine Learning
+  cyber securty              -> Cyber Security
+  iot                        -> Internet of Things (IoT)
+  computer vison             -> Computer Vision
+
+There is no dropdown, API service, fuzzy guessing, or limit on the number of
+domains. Unrecognized terms are not reclassified; standard casing and
+whitespace normalization still apply. Add known domain aliases to the
+dictionary as needed. Arbitrary spelling errors outside the dictionary
+are not guaranteed to be corrected. Students can edit the input and preview
+again before confirming. Old database records and legacy imports are not
+rewritten. No database schema changes are required.

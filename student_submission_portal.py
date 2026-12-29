@@ -11,6 +11,7 @@ import admin_auth
 import portal_cache as pc
 from portal_performance import measure
 from project_title_format import standardize_project_title
+from project_domain_format import standardize_project_domain
 from file_contracts import submission_excel_bytes, PROGRAMME_CODES, programme_from_register, known_programme
 
 # --- CUSTOM COLORFUL THEME & CSS ---
@@ -292,46 +293,51 @@ def _student():
         st.warning("No active faculty guides are available.")
         return
     st.subheader("Project Details & Abstract")
-    preview_key=f"submission_title_preview_{reg}"
-    reviewed_title=st.session_state.get(preview_key, "")
+    preview_key=f"submission_title_domain_preview_{reg}"
+    reviewed_details=st.session_state.get(preview_key)
     with st.form("project_submission_form"):
         project_type=st.radio("Project Type",["In-House","Internship"],horizontal=True)
         title=st.text_input("Project Title *")
-        preview_area=st.empty()
         domain=st.text_input("Domain *")
+        preview_area=st.empty()
         guide=st.selectbox("Faculty Guide",list(guides.itertuples(index=False)),
                            format_func=lambda x:f"{display_erp_labels(x.guide_name)} ({display_erp(x.guide_erp)})")
         pdf=st.file_uploader("Project Abstract (PDF, maximum 5 MB)",type=["pdf"])
-        preview=st.form_submit_button("Preview Title")
+        preview=st.form_submit_button("Preview Title & Domain")
         submit=st.form_submit_button("Submit Project",type="primary")
 
     standardized_title=standardize_project_title(title)
-    title_reviewed=bool(standardized_title and reviewed_title==standardized_title)
-    if preview or (submit and not title_reviewed):
-        if standardized_title:
-            st.session_state[preview_key]=standardized_title
+    standardized_domain=standardize_project_domain(domain)
+    standardized_details=(standardized_title,standardized_domain)
+    details_reviewed=bool(standardized_title and standardized_domain and
+                          reviewed_details==standardized_details)
+    if preview or (submit and not details_reviewed):
+        if standardized_title and standardized_domain:
+            st.session_state[preview_key]=standardized_details
         else:
             st.session_state.pop(preview_key,None)
-    displayed_title=st.session_state.get(preview_key,"")
+    displayed_details=st.session_state.get(preview_key)
     with preview_area.container():
-        if displayed_title:
+        if displayed_details:
             st.caption("Standardized Project Title")
-            st.text(displayed_title)
+            st.text(displayed_details[0])
+            st.caption("Standardized Domain")
+            st.text(displayed_details[1])
         else:
-            st.caption("Select Preview Title to check the formatted title before submitting.")
-    if preview and not standardized_title:
-        st.error("Enter your project title.")
+            st.caption("Select Preview Title & Domain to check the formatted details before submitting.")
+    if preview and not (standardized_title and standardized_domain):
+        st.error("Enter both your project title and domain.")
     if submit:
-        if not standardized_title:
-            st.error("Enter your project title.")
-        elif not title_reviewed:
-            st.warning("Review the standardized title above, then select Submit Project again to confirm.")
+        if not (standardized_title and standardized_domain):
+            st.error("Enter both your project title and domain.")
+        elif not details_reviewed:
+            st.warning("Review the standardized title and domain above, then select Submit Project again to confirm.")
         elif pdf is None:
             st.error("Upload your project abstract PDF.")
         else:
             prog = programme_from_register(student["reg_no"])
             with st.spinner("Saving project and PDF to Supabase..."),measure("student project save"):
-                sb.submit_project(reg,credential,guide.guide_erp,project_type,standardized_title,domain,pdf.getvalue())
+                sb.submit_project(reg,credential,guide.guide_erp,project_type,standardized_title,standardized_domain,pdf.getvalue())
             st.session_state.pop(preview_key,None)
             get_submissions_df.clear(); pc.invalidate_mapping()
             st.rerun()
