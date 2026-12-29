@@ -368,3 +368,29 @@ instructions if constraints or legacy schema still need to be updated.
 Offline checks: 41 focused reset, DOB and ERP tests pass. The historical
 73-test suite retains the same 2 failures and 11 errors as the preceding
 version. No live Supabase reset, restore or Streamlit UI test was performed.
+
+## Standardized Student Project Title
+A new project title is automatically converted to a consistent title-case
+format. Extra whitespace is removed. Common minor words stay lowercase except
+at title/subtitle boundaries. Recognized technical names and abbreviations
+(e.g., AI, IoT, CNN, YOLOv8, PyTorch, JavaScript) have canonical casing; unknown
+mixed-case identifiers are preserved. The formatter does not translate,
+rewrite wording, insert hyphens, or change existing punctuation.
+
+In Student Project Portal:
+1. Enter the title and other project details.
+2. Click Preview Title. Read the standardized title just below the title box.
+3. Click Submit Project. If the formatted title has changed since the last
+   preview, the portal shows the new preview and requires confirmation again.
+   All existing PDF, eligibility, submission and guide selection checks apply.
+4. The backend formats the title again before storing it in project_submissions.
+   The project receipt, Student Submission File and schedules generated from
+   that file use this stored title.
+
+Existing submissions, old imports and external scheduler inputs are not
+rewritten. Add domain-specific technical spellings to project_title_format.py
+as needed. No database migration is required.
+Offline checks: 46 focused tests pass, including preview/save checks and a
+mocked database write. The preceding 73-test regression suite retains its
+same 2 failures and 11 errors. Live UI and database behavior have not been
+tested here.

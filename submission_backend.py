@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import pandas as pd
 from sqlalchemy import text
 from erp_ids import resolve_erp_key
+from project_title_format import standardize_project_title
 
 import db
 import guide_selection_backend as gs
@@ -140,7 +141,7 @@ def submit_project(reg_no, credential, guide_erp, project_type, title, domain, p
     """Commit the abstract, registration, mapping and audit together or not at all."""
     reg=db.norm_reg_no(reg_no)
     programme=programme_from_register(reg)
-    title,domain=str(title).strip(),str(domain).strip()
+    title,domain=standardize_project_title(title),str(domain).strip()
     if not title or not domain or project_type not in {"In-House","Internship"}:
         raise ValueError("Project title, domain and valid project type are required.")
     _validate_pdf(pdf)
