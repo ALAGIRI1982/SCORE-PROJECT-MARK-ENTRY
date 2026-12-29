@@ -9,6 +9,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 import pandas as pd
 from sqlalchemy import text
+from erp_ids import resolve_erp_key
 
 import db
 import guide_selection_backend as gs
@@ -137,7 +138,7 @@ def _validate_pdf(data):
 
 def submit_project(reg_no, credential, guide_erp, project_type, title, domain, pdf):
     """Commit the abstract, registration, mapping and audit together or not at all."""
-    reg,erp=db.norm_reg_no(reg_no),db.norm_erp(guide_erp)
+    reg=db.norm_reg_no(reg_no)
     programme=programme_from_register(reg)
     title,domain=str(title).strip(),str(domain).strip()
     if not title or not domain or project_type not in {"In-House","Internship"}:
@@ -146,6 +147,7 @@ def submit_project(reg_no, credential, guide_erp, project_type, title, domain, p
     ensure_schema()
     with db.get_engine().begin() as conn:
         db._lock_roster(conn, exclusive=True)
+        erp=db.resolve_guide_erp(conn, guide_erp)
         setting=conn.execute(text("SELECT value FROM public.app_settings WHERE key=:k FOR SHARE"),{"k":PORTAL_KEY}).first()
         if not setting or str(setting[0]).lower()!="true":
             raise ValueError("New project submissions are closed.")
@@ -253,12 +255,13 @@ def import_legacy_submissions(data,filename,actor):
         setting=conn.execute(text("SELECT value FROM public.app_settings WHERE key=:k FOR SHARE"),{"k":PORTAL_KEY}).first()
         if not setting or str(setting[0]).lower()!="false":
             raise ValueError("Close new submissions before importing previous records.")
+        guide_keys=db.existing_guide_erp_keys(conn)
         for row in frame.to_dict("records"):
             reg=row["Register_Number"]
             if conn.execute(text("SELECT 1 FROM public.project_submissions WHERE reg_no=:reg"),{"reg":reg}).first():
                 skipped+=1
                 continue
-            erp=db.norm_erp(row["Guide_ERP_ID"])
+            erp=resolve_erp_key(row["Guide_ERP_ID"], guide_keys)
             student=conn.execute(text("SELECT student_name FROM public.master_students WHERE reg_no=:reg FOR UPDATE"),{"reg":reg}).first()
             guide=conn.execute(text("SELECT guide_name FROM public.guides WHERE guide_erp=:erp"),{"erp":erp}).first()
             if not student or not guide:

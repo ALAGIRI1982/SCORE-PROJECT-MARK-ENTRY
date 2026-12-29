@@ -24,6 +24,7 @@ from threading import RLock
 import pandas as pd
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from erp_ids import display_erp, erp_text, storage_erp, resolve_erp_key, require_numeric_erp
 
 
 def _get_database_url() -> str:
@@ -68,9 +69,19 @@ def norm_reg_no(val: Any) -> str:
 
 
 def norm_erp(val: Any) -> str:
-    s = re.sub(r"\s+", "", str(val or "")).upper()
-    s = re.sub(r"^ERP[-:]?", "", s)
-    return f"ERP{s}" if s.isdigit() else s
+    return storage_erp(val)
+
+
+def existing_guide_erp_keys(conn) -> list[str]:
+    return list(conn.execute(text("SELECT guide_erp FROM public.guides")).scalars().all())
+
+
+def resolve_guide_erp(conn, value) -> str:
+    """Use trusted stored keys directly; resolve numeric/legacy input safely."""
+    raw = erp_text(value)
+    if re.fullmatch(r"(?:ERP|ID)[0-9]+", raw):
+        return raw
+    return resolve_erp_key(raw, existing_guide_erp_keys(conn), prefer_exact=True) if raw else ""
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -397,8 +408,10 @@ def upsert_guides_df(df: pd.DataFrame, actor: str = "admin") -> int:
     eng = get_engine()
     count = 0
     with eng.begin() as conn:
+        keys = existing_guide_erp_keys(conn)
         for _, row in df.iterrows():
-            erp = norm_erp(row.get(erp_col))
+            numeric = require_numeric_erp(row.get(erp_col))
+            erp = resolve_erp_key(numeric, keys)
             if not erp:
                 continue
             name = str(row.get(name_col, "") if name_col else "").strip()
@@ -1325,8 +1338,8 @@ def submit_panel(panel_no: str, actor: str, review_name: str | None = None) -> N
 def submit_guide(guide_erp: str, guide_name: str = "", guide_email: str = "") -> None:
     _compat_ensure_schema()
     _ensure_approved_mapping_schema()
-    erp=norm_erp(guide_erp)
     with get_engine().begin() as conn:
+        erp = resolve_guide_erp(conn, guide_erp)
         _lock_roster(conn)
         review,run_id,_,enabled = _resolve_compat_context(conn)
         if not enabled:
@@ -1350,8 +1363,9 @@ def unlock_panel(panel_no: str, review_name: str | None = None) -> None:
 
 
 def unlock_guide(guide_erp: str) -> None:
-    _compat_ensure_schema(); run_id = _compat_run_id(); erp = norm_erp(guide_erp)
+    _compat_ensure_schema(); run_id = _compat_run_id()
     with get_engine().begin() as conn:
+        erp = resolve_guide_erp(conn, guide_erp)
         _lock_roster(conn,exclusive=True)
         conn.execute(text("DELETE FROM public.guide_submissions WHERE run_id=:r AND guide_erp=:e"), {"r": run_id, "e": erp})
     log_audit(actor="admin", action="UNLOCK_GUIDE", run_id=run_id, target_id=erp)
@@ -1414,6 +1428,7 @@ def replace_table_df(table_name: str, df: pd.DataFrame, review_name: str | None 
             VALUES(:r,:p,:n,:u,:v,:s,NOW())""")
 
     elif table == "students":
+        guide_keys = existing_guide_erp_keys(_conn)
         for _, row in data.iterrows():
             reg = norm_reg_no(row.get("Reg_No", row.get("reg_no", "")))
             if not reg:
@@ -1425,7 +1440,7 @@ def replace_table_df(table_name: str, df: pd.DataFrame, review_name: str | None 
                 "ptype": str(row.get("Project_Type", row.get("project_type", "CAPSTONE")) or "CAPSTONE"),
                 "title": str(row.get("Project_Title", row.get("project_title", "")) or ""),
                 "panel": str(row.get("Panel_No", row.get("panel_no", "")) or ""),
-                "guide": norm_erp(row.get("Guide_ERP", row.get("guide_erp", ""))),
+                "guide": resolve_erp_key(row.get("Guide_ERP", row.get("guide_erp", "")), guide_keys),
             })
         delete_sql = "DELETE FROM public.students WHERE run_id=:r"
         insert_sql = text("""INSERT INTO public.students
@@ -1511,7 +1526,7 @@ def _compat_upsert_mark(record: dict, scores: dict, is_guide: bool,
 
     if is_guide:
         _ensure_approved_mapping_schema()
-        common["erp"] = norm_erp(record.get("Guide_ERP", ""))
+        common["erp"] = erp_text(record.get("Guide_ERP", ""))
         upsert = f"""INSERT INTO public.guide_mark_details(run_id,guide_erp,reg_no,panel_no,student_name,project_type,status,total_marks,remarks,entered_by,criteria_scores,updated_at)
             SELECT :r,:erp,:reg,:panel,:name,:ptype,:status,:total,:remarks,:by,CAST(:scores AS jsonb),NOW()
             WHERE NOT :guard OR NOT EXISTS (
@@ -1550,6 +1565,8 @@ def _compat_upsert_mark(record: dict, scores: dict, is_guide: bool,
                 raise ValueError("Guide Mark Entry is currently closed.")
             if not is_guide and review != active_review:
                 raise ValueError("The active review has changed. Please verify your panel login again.")
+        if is_guide:
+            common["erp"] = resolve_guide_erp(conn, common["erp"])
         _lock_mark_scope(conn,run_id,review,common["erp"] if is_guide else panel,is_guide=is_guide)
         common.update(r=run_id, review=review)
         saved = conn.execute(text(sql), common).scalar_one_or_none()

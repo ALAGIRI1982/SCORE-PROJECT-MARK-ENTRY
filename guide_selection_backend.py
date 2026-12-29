@@ -12,6 +12,7 @@ from threading import Lock
 
 import pandas as pd
 from sqlalchemy import text
+from erp_ids import display_erp_frame, require_numeric_erp, resolve_erp_key
 
 import db
 from file_contracts import (FACULTY_COLUMNS, STUDENT_COLUMNS, clean as _clean, read_master_file, select_columns, validate_rows, programme_from_register)
@@ -90,7 +91,7 @@ def validate_guide_excel(data: bytes, filename="file.xlsx") -> pd.DataFrame:
         "Email-ID": ("guide_email", "email", "vit_email"),
         "Mobile No": ("mobile", "phone"),
     })
-    df = validate_rows(df, "ERP ID", "Name", db.norm_erp)
+    df = validate_rows(df, "ERP ID", "Name", lambda value: db.norm_erp(require_numeric_erp(value)))
     return df.rename(columns={"ERP ID": "guide_erp", "Name": "guide_name", "Email-ID": "guide_email",
                               "Designation": "designation", "Mobile No": "mobile_no", "Rank": "rank"})
 
@@ -116,6 +117,8 @@ def import_guides(data: bytes, actor: str, filename="file.xlsx") -> int:
     df = validate_guide_excel(data, filename)
     ensure_guide_selection_schema()
     with db.get_engine().begin() as conn:
+        existing = db.existing_guide_erp_keys(conn)
+        df["guide_erp"] = df["guide_erp"].map(lambda value: resolve_erp_key(value, existing))
         conn.execute(text("""INSERT INTO public.guides
             (guide_erp,guide_name,guide_email,designation,mobile_no,rank,is_active,updated_at)
             VALUES (:guide_erp,:guide_name,:guide_email,:designation,:mobile_no,:rank,TRUE,NOW())
@@ -184,7 +187,7 @@ def assigned_students_for_guide(guide_erp: str) -> pd.DataFrame:
             m.programme AS "Programme" FROM public.guide_selections s
             JOIN public.master_students m ON m.reg_no=s.student_reg_no
             WHERE s.guide_erp=:erp AND m.enrollment_status='ACTIVE'
-            ORDER BY m.reg_no"""), conn, params={"erp": db.norm_erp(guide_erp)})
+            ORDER BY m.reg_no"""), conn, params={"erp": db.resolve_guide_erp(conn, guide_erp)})
 
 
 def unscheduled_guide_students(assigned: pd.DataFrame, scheduled: pd.DataFrame) -> pd.DataFrame:
@@ -221,7 +224,7 @@ def student_assignment(reg_no: str) -> dict[str, Any] | None:
 def make_initial_selection(reg_no: str, guide_erp: str, programme: str = "", *,
                            submission_is_open: Callable[[], bool]) -> None:
     _require_open_submission_portal(submission_is_open)
-    reg, erp = db.norm_reg_no(reg_no), db.norm_erp(guide_erp)
+    reg = db.norm_reg_no(reg_no)
     derived_programme = programme_from_register(reg)
     if programme and str(programme).strip().upper() != derived_programme:
         raise ValueError("Programme does not match the Register Number. Verify your identity again.")
@@ -229,6 +232,7 @@ def make_initial_selection(reg_no: str, guide_erp: str, programme: str = "", *,
     ensure_guide_selection_schema()
     with db.get_engine().begin() as conn:
         db._lock_roster(conn,exclusive=True)
+        erp = db.resolve_guide_erp(conn, guide_erp)
         student = conn.execute(text("SELECT reg_no,programme FROM public.master_students WHERE reg_no=:reg AND enrollment_status='ACTIVE' AND guide_selection_eligible=TRUE FOR UPDATE"), {"reg": reg}).first()
         guide = conn.execute(text("SELECT guide_erp FROM public.guides WHERE guide_erp=:erp AND is_active=TRUE"), {"erp": erp}).first()
         if not student:
@@ -253,7 +257,7 @@ def remove_initial_selection_if_matches(reg_no: str, guide_erp: str) -> None:
     with db.get_engine().begin() as conn:
         db._lock_roster(conn,exclusive=True)
         conn.execute(text("DELETE FROM public.guide_selections WHERE student_reg_no=:reg AND guide_erp=:erp"),
-                     {"reg": db.norm_reg_no(reg_no), "erp": db.norm_erp(guide_erp)})
+                     {"reg": db.norm_reg_no(reg_no), "erp": db.resolve_guide_erp(conn, guide_erp)})
 
 
 GUIDE_CHANGE_SETTING = "GUIDE_CHANGE_REQUESTS_ENABLED"
@@ -285,7 +289,7 @@ def set_guide_change_requests_enabled(enabled: bool, actor: str) -> None:
 def request_guide_change(reg_no: str, new_guide_erp: str, *, authorize=None, require_submission=False) -> int:
     """Create a request only while the admin's independent switch is enabled."""
     ensure_guide_selection_schema()
-    reg, new_erp = db.norm_reg_no(reg_no), db.norm_erp(new_guide_erp)
+    reg = db.norm_reg_no(reg_no)
     with db.get_engine().begin() as conn:
         # Read and lock the live setting in the same transaction as the INSERT.
         # An admin disable waits for in-progress requests; cached UI state
@@ -296,6 +300,7 @@ def request_guide_change(reg_no: str, new_guide_erp: str, *, authorize=None, req
             raise ValueError("Guide change requests are currently disabled by the administrator.")
         if authorize is not None:
             authorize(conn)
+        new_erp = db.resolve_guide_erp(conn, new_guide_erp)
         if require_submission and not conn.execute(text("SELECT 1 FROM public.project_submissions WHERE reg_no=:reg"), {"reg":reg}).first():
             raise ValueError("Submit or import the student's project before requesting a guide change.")
         current = conn.execute(text("SELECT guide_erp FROM public.guide_selections WHERE student_reg_no=:reg FOR UPDATE"), {"reg": reg}).first()
@@ -324,13 +329,13 @@ def guide_pending_requests(guide_erp: str) -> pd.DataFrame:
             r.old_guide_erp,og.guide_name AS old_guide_name,r.new_guide_erp,ng.guide_name AS new_guide_name,r.requested_at
             FROM public.guide_change_requests r JOIN public.master_students m ON m.reg_no=r.student_reg_no
             JOIN public.guides og ON og.guide_erp=r.old_guide_erp JOIN public.guides ng ON ng.guide_erp=r.new_guide_erp
-            WHERE r.new_guide_erp=:erp AND r.status='PENDING' ORDER BY r.requested_at"""), conn, params={"erp": db.norm_erp(guide_erp)})
+            WHERE r.new_guide_erp=:erp AND r.status='PENDING' ORDER BY r.requested_at"""), conn, params={"erp": db.resolve_guide_erp(conn, guide_erp)})
 
 
 def respond_to_change(req_id: int, guide_erp: str, approve: bool, note: str = "") -> None:
     ensure_guide_selection_schema()
-    erp = db.norm_erp(guide_erp)
     with db.get_engine().begin() as conn:
+        erp = db.resolve_guide_erp(conn, guide_erp)
         db._lock_roster(conn,exclusive=True)
         # A disabled request switch stops new requests only. Existing pending
         # requests may still be resolved by the target guide.
@@ -377,8 +382,8 @@ def export_final_workbook() -> bytes:
             frame[col] = frame[col].dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
     out = BytesIO()
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
-        final_df.to_excel(writer, sheet_name="Final Assignments", index=False)
-        history_df.to_excel(writer, sheet_name="Change Request History", index=False)
+        display_erp_frame(final_df).to_excel(writer, sheet_name="Final Assignments", index=False)
+        display_erp_frame(history_df).to_excel(writer, sheet_name="Change Request History", index=False)
         for ws in writer.book.worksheets:
             ws.freeze_panes = "A2"
             ws.auto_filter.ref = ws.dimensions

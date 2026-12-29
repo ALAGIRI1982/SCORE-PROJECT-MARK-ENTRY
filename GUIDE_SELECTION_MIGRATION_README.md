@@ -57,10 +57,12 @@ Supabase holds the student/faculty masters and guide assignments. There is no
 new destructive synchronization of these stores.
 
 Master import uses normalized register/ERP IDs to match the existing database.
-Rank is stored as text, not calculated from designation. DOB is stored as
-optional text and is not checked at student login in this version. As in the
-supplied portal, register-number verification alone is not a strong identity
-credential; use authenticated student accounts/OTP before public deployment.
+Rank is stored as text, not calculated from designation. DOB is optional at
+student login even when stored in the student master; if entered, it must match.
+Test blank DOB, matching DOB and nonmatching DOB. Individual access codes are
+no longer used. The old access-code table is retained if it already exists.
+Register-number-only verification is not a strong identity credential; use
+authenticated student accounts/OTP before public deployment.
 
 The existing duplicate guard, OTP attempt limits, and admin lockout are
 process-local. Shared enforcement is needed for multi-instance deployment.

@@ -1,6 +1,7 @@
 """Guide-change approvals and optional assignment audit; no separate selection window."""
 from datetime import datetime
 import streamlit as st
+from erp_ids import display_erp, display_erp_frame, display_erp_labels
 import admin_auth
 import guide_selection_backend as gs
 
@@ -38,11 +39,11 @@ def render_guide_requests():
         if pending.empty:
             st.info("No pending guide-change requests.")
         else:
-            st.dataframe(pending, use_container_width=True, hide_index=True)
+            st.dataframe(display_erp_frame(pending), use_container_width=True, hide_index=True)
             for row in pending.to_dict("records"):
                 with st.container(border=True):
                     st.write(f"**Request #{row['req_id']} · {row['student_name']} ({row['student_reg_no']})**")
-                    st.write(f"Programme: {row['programme']} · Previous guide: {row['old_guide_name']} ({row['old_guide_erp']})")
+                    st.write(f"Programme: {row['programme']} · Previous guide: {display_erp_labels(row['old_guide_name'])} ({display_erp(row['old_guide_erp'])})")
                     note = st.text_input("Response note (optional)", key=f"gs_note_{row['req_id']}")
                     a, r = st.columns(2)
                     with a:

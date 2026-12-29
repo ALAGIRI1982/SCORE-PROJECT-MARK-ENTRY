@@ -11,6 +11,7 @@ from io import BytesIO
 from typing import Any
 
 import pandas as pd
+from erp_ids import display_erp_frame
 import streamlit as st
 from sqlalchemy import text
 
@@ -513,8 +514,8 @@ def build_export_excel_bytes(cfg: dict[str, Any]) -> bytes:
     )
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        alloc_df.to_excel(writer, sheet_name="Guide_Selections", index=False)
-        req_df.to_excel(writer, sheet_name="Change_Requests", index=False)
+        display_erp_frame(alloc_df).to_excel(writer, sheet_name="Guide_Selections", index=False)
+        display_erp_frame(req_df).to_excel(writer, sheet_name="Change_Requests", index=False)
         meta_df.to_excel(writer, sheet_name="Metadata", index=False)
     return buf.getvalue()
 

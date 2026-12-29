@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 import numpy as np
 import pandas as pd
+from erp_ids import display_erp, display_erp_frame, display_erp_labels
 from PIL import Image
 from fpdf import FPDF, XPos, YPos
 from docx import Document
@@ -183,7 +184,7 @@ def load_submissions_file(file_path: str) -> pd.DataFrame:
             has_student = any("student" in v or "name" in v for v in row_vals)
             has_proj = any(k in v for v in row_vals for k in ("title", "guide", "gudie", "domain", "project"))
             if has_reg and has_student and has_proj:
-                df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx)
+                df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx, dtype=object)
                 df = df.dropna(how="all").reset_index(drop=True)
                 if best_df is None or len(df) > len(best_df):
                     best_df = df
@@ -191,7 +192,7 @@ def load_submissions_file(file_path: str) -> pd.DataFrame:
 
     if best_df is None:
         target = "Submissions" if "Submissions" in xls.sheet_names else xls.sheet_names[0]
-        best_df = pd.read_excel(file_path, sheet_name=target).dropna(how="all").reset_index(drop=True)
+        best_df = pd.read_excel(file_path, sheet_name=target, dtype=object).dropna(how="all").reset_index(drop=True)
 
     best_df.columns = best_df.columns.astype(str).str.strip()
     return best_df
@@ -205,12 +206,12 @@ def load_faculty_file(file_path: str) -> pd.DataFrame:
         for r_idx in range(min(10, len(raw))):
             row_vals = [str(v).strip().lower() for v in raw.iloc[r_idx].tolist()]
             if any("name" in v for v in row_vals) and any("rank" in v for v in row_vals):
-                df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx)
+                df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx, dtype=object)
                 df = df.dropna(how="all").reset_index(drop=True)
                 df.columns = df.columns.astype(str).str.strip()
                 return df
 
-    df = pd.read_excel(file_path).dropna(how="all").reset_index(drop=True)
+    df = pd.read_excel(file_path, dtype=object).dropna(how="all").reset_index(drop=True)
     df.columns = df.columns.astype(str).str.strip()
     return df
 
@@ -348,7 +349,7 @@ def load_frozen_panels_for_next_review(
         )
 
     df_panels = pd.read_excel(workbook_path, sheet_name="Panel Allocation").dropna(how="all").reset_index(drop=True)
-    df_projects = pd.read_excel(workbook_path, sheet_name="Project Details").dropna(how="all").reset_index(drop=True)
+    df_projects = pd.read_excel(workbook_path, sheet_name="Project Details", dtype=object).dropna(how="all").reset_index(drop=True)
 
     if df_panels.empty or df_projects.empty:
         raise ValueError("The selected Allocation Workbook contains no panel or project records.")
@@ -369,8 +370,8 @@ def load_frozen_panels_for_next_review(
             "project_type": normalize_project_type(row.get("project_type", "")),
             "project_title": _clean_cell(row.get("project_title", "")),
             "domain": _clean_cell(row.get("domain", "")),
-            "guide_name": _clean_cell(row.get("guide_name", "")),
-            "guide_erp_id": clean_mobile(row.get("guide_erp_id", "")),
+            "guide_name": display_erp_labels(_clean_cell(row.get("guide_name", ""))),
+            "guide_erp_id": display_erp(row.get("guide_erp_id", "")),
             "abstract_link": _clean_cell(row.get("abstract_link", "")),
             "mode": _clean_cell(row.get("mode", DEFAULT_MODE), DEFAULT_MODE),
         })
@@ -446,12 +447,12 @@ def build_base_panels(df_fac: pd.DataFrame) -> tuple[list[dict], dict[str, str]]
     faculty_erp_map: dict[str, str] = {}
     if erp_col:
         for _, f_row in df_fac.iterrows():
-            erp_str = clean_mobile(f_row[erp_col])
+            erp_str = display_erp(f_row[erp_col])
             if erp_str and f_row["Norm_Name"] not in faculty_erp_map:
                 faculty_erp_map[f_row["Norm_Name"]] = erp_str
 
     if erp_col:
-        df_fac["_erp_num"] = pd.to_numeric(df_fac[erp_col], errors="coerce").fillna(-1)
+        df_fac["_erp_num"] = pd.to_numeric(df_fac[erp_col].map(display_erp), errors="coerce").fillna(-1)
         sort_cols = [rank_col, "_erp_num", name_col]
     else:
         sort_cols = [rank_col, name_col]
@@ -771,7 +772,7 @@ def build_employee_summary(panels: list[dict], faculty_erp_map: dict[str, str] |
         sorted_panels = sorted(info["panels"])
         rows.append({
             "S.No": s_no,
-            "ERPID": info["ERPID"] or "-",
+            "ERPID": display_erp(info["ERPID"]) or "-",
             "Employee Name": info["Employee Name"],
             "Panel Count": len(sorted_panels),
             "Panel Number": ", ".join(f"P-{p}" for p in sorted_panels),
@@ -805,13 +806,13 @@ def export_allocation_excel(
                 **project,
             })
     with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
-        pd.DataFrame(panel_rows).to_excel(writer, sheet_name="Panel Allocation", index=False)
-        pd.DataFrame(project_rows).to_excel(writer, sheet_name="Project Details", index=False)
-        summary_df.to_excel(writer, sheet_name="Summary", index=False)
+        display_erp_frame(pd.DataFrame(panel_rows)).to_excel(writer, sheet_name="Panel Allocation", index=False)
+        display_erp_frame(pd.DataFrame(project_rows)).to_excel(writer, sheet_name="Project Details", index=False)
+        display_erp_frame(summary_df).to_excel(writer, sheet_name="Summary", index=False)
         room_summary_df.to_excel(writer, sheet_name="Room Utilization", index=False)
         if employee_summary_df is not None:
-            employee_summary_df.to_excel(writer, sheet_name="Employee Summary", index=False)
-        workload_df.to_excel(writer, sheet_name="Faculty Workload", index=False)
+            display_erp_frame(employee_summary_df).to_excel(writer, sheet_name="Employee Summary", index=False)
+        display_erp_frame(workload_df).to_excel(writer, sheet_name="Faculty Workload", index=False)
         pd.DataFrame(audit_rows).to_excel(writer, sheet_name="Audit & Conflicts", index=False)
         pd.DataFrame(columns=["Register_Number", "Student_Name", "Programme", "Project_Title", "Reason"]).to_excel(
             writer, sheet_name="Unassigned Projects", index=False
@@ -942,9 +943,9 @@ def assign_projects_by_programme_and_type(
                     "Add faculty panels or revise the faculty pairing. The project was not force-assigned."
                 )
 
-            raw_guide = str(row[guide_col]).strip().upper() if guide_col and pd.notna(row[guide_col]) else ""
+            raw_guide = display_erp_labels(str(row[guide_col]).strip().upper() if guide_col and pd.notna(row[guide_col]) else "")
             raw_erp = (
-                clean_mobile(row[guide_erp_col])
+                display_erp(row[guide_erp_col])
                 if guide_erp_col and pd.notna(row[guide_erp_col])
                 else ""
             )
@@ -1230,7 +1231,7 @@ def export_summary_pdf(
     for idx, er in employee_summary_df.iterrows():
         vals = [
             str(er["S.No"]),
-            safe_str(er["ERPID"]),
+            safe_str(display_erp(er["ERPID"])),
             safe_str(er["Employee Name"]),
             str(er["Panel Count"]),
             safe_str(er["Panel Number"]),
@@ -1363,7 +1364,7 @@ def export_schedule_pdf(
                 safe_str(proj["project_title"]),
                 safe_str(proj["project_type"]),
                 safe_str(proj["domain"]),
-                safe_str(proj["guide_name"]),
+                safe_str(display_erp_labels(proj["guide_name"])),
             ]
 
             pdf.set_font("Helvetica", "", 7.6)
@@ -1718,7 +1719,7 @@ def export_summary_docx(
         bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
         vals = [
             str(er["S.No"]),
-            str(er["ERPID"]),
+            str(display_erp(er["ERPID"])),
             str(er["Employee Name"]),
             str(er["Panel Count"]),
             str(er["Panel Number"]),
@@ -1819,7 +1820,7 @@ def export_schedule_docx(
                 proj["project_title"],
                 proj["project_type"],
                 proj["domain"],
-                proj["guide_name"],
+                display_erp_labels(proj["guide_name"]),
             ]
             row_cells = proj_tbl.rows[r_idx + 1].cells
             for c_idx, val in enumerate(row_vals):

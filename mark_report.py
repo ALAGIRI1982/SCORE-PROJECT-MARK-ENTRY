@@ -20,6 +20,7 @@ import threading
 from email.message import EmailMessage
 from datetime import datetime
 import pandas as pd
+from erp_ids import display_erp, display_erp_frame, display_erp_labels, erp_text
 import streamlit as st
 
 import db
@@ -1460,7 +1461,7 @@ def _strip_tz(df: pd.DataFrame) -> pd.DataFrame:
     for col in out.columns:
         if pd.api.types.is_datetime64tz_dtype(out[col]):
             out[col] = out[col].dt.tz_convert(None)
-    return out
+    return display_erp_frame(out)
 
 
 def make_backup_workbook() -> bytes:
@@ -2542,7 +2543,7 @@ if tab_guide is not None:
               with g_col1:
                   guide_email_input = st.text_input("Registered Full VIT Email (with @domain)", key="guide_email_login_input").strip().lower()
               with g_col2:
-                  guide_erp_input = st.text_input("Guide ERP ID", key="guide_erp_login_input").strip()
+                  guide_erp_input = st.text_input("Guide ERP ID", placeholder="10889", key="guide_erp_login_input").strip()
               with g_col3:
                   st.write("")
                   st.write("")
@@ -2559,7 +2560,7 @@ if tab_guide is not None:
                       if guides_df.empty:
                           st.error("No guides found in Supabase.")
                       else:
-                          guides_df["ERP_Norm"] = guides_df["Guide_ERP"].apply(norm_erp)
+                          guides_df["ERP_Norm"] = guides_df["Guide_ERP"].apply(display_erp)
                           guides_df["Email_Clean"] = guides_df["Guide_Email"].astype(str).str.replace("'", "").str.strip().str.lower()
                           guides_df["User_Clean"] = guides_df["Email_Clean"].apply(extract_username)
                           matched_g = guides_df.copy()
@@ -2569,16 +2570,16 @@ if tab_guide is not None:
                               else:
                                   matched_g = matched_g[matched_g["User_Clean"] == extract_username(guide_email_input)]
                           if guide_erp_input:
-                              matched_g = matched_g[matched_g["ERP_Norm"] == norm_erp(guide_erp_input)]
+                              matched_g = matched_g[matched_g["ERP_Norm"] == display_erp(guide_erp_input)]
 
-                          unique_identities = matched_g[["ERP_Norm", "Email_Clean"]].drop_duplicates()
+                          unique_identities = matched_g[["Guide_ERP", "Email_Clean"]].drop_duplicates()
                           if matched_g.empty:
                               st.error("Guide Email / ERP ID not found.")
                           elif len(unique_identities) > 1:
                               st.error("Multiple records matched. Enter BOTH exact VIT Email and Guide ERP ID.")
                           else:
                               g_row = matched_g.iloc[0]
-                              g_erp_found = norm_erp(g_row["Guide_ERP"])
+                              g_erp_found = erp_text(g_row["Guide_ERP"])
                               g_email_found = str(g_row["Email_Clean"]).strip()
                               g_name_found = str(g_row.get("Guide_Name", "")).strip()
                               g_scope_key = f"GUIDE_{g_erp_found}_{g_email_found}"
@@ -2588,7 +2589,7 @@ if tab_guide is not None:
                               else:
                                   otp_code = f"{secrets.randbelow(1000000):06d}"
                                   with st.spinner(f"Sending 6-digit OTP to {g_email_found}..."):
-                                      send_otp_email(g_email_found, f"Guide ERP {g_erp_found}", otp_code)
+                                      send_otp_email(g_email_found, f"Guide ERP {display_erp(g_erp_found)}", otp_code)
                                   store_server_otp(g_scope_key, hmac_otp(otp_code, f"GUIDE_{g_erp_found}", g_email_found))
                                   st.session_state["guide_otp_pending_erp"] = g_erp_found
                                   st.session_state["guide_otp_pending_email"] = g_email_found
@@ -2604,7 +2605,7 @@ if tab_guide is not None:
               g_pend_name = st.session_state.get("guide_otp_pending_name", "")
               g_pend_scope = st.session_state.get("guide_otp_pending_scope", "")
               st.markdown(
-                  f'<div class="otp-banner">📩 Enter the 6-digit OTP sent to <b>{esc(g_pend_email)}</b> (Guide ERP: <b>{esc(g_pend_erp)}</b>)</div>',
+                  f'<div class="otp-banner">📩 Enter the 6-digit OTP sent to <b>{esc(g_pend_email)}</b> (Guide ERP: <b>{esc(display_erp(g_pend_erp))}</b>)</div>',
                   unsafe_allow_html=True,
               )
               go_col1, go_col2, go_col3 = st.columns([2, 1, 1])
@@ -2627,7 +2628,7 @@ if tab_guide is not None:
                       try:
                           new_otp = f"{secrets.randbelow(1000000):06d}"
                           with st.spinner(f"Resending OTP to {g_pend_email}..."):
-                              send_otp_email(g_pend_email, f"Guide ERP {g_pend_erp}", new_otp)
+                              send_otp_email(g_pend_email, f"Guide ERP {display_erp(g_pend_erp)}", new_otp)
                           store_server_otp(g_pend_scope, hmac_otp(new_otp, f"GUIDE_{g_pend_erp}", g_pend_email))
                           st.success(f"✅ New OTP sent to **{g_pend_email}**.")
                       except Exception as e:
@@ -2652,7 +2653,7 @@ if tab_guide is not None:
       if active_guide_erp and active_guide_email:
           g_top_c1, g_top_c2 = st.columns([5.2, 1.3], vertical_alignment="center")
           with g_top_c1:
-              st.success(f"✅ OTP Verified | Guide: **{active_guide_name or active_guide_email}** | ERP ID: **{active_guide_erp}**")
+              st.success(f"✅ OTP Verified | Guide: **{active_guide_name or active_guide_email}** | ERP ID: **{display_erp(active_guide_erp)}**")
           with g_top_c2:
               if st.button("🚪 Logout from Guide Portal", key="guide_logout", use_container_width=True):
                   clear_guide_auth_state()
@@ -2688,7 +2689,7 @@ if tab_guide is not None:
                   )
                   if not pending_roster.empty:
                       with st.expander(f"Assigned students awaiting evaluation roster ({len(pending_roster)})", expanded=True):
-                          st.dataframe(pending_roster, hide_index=True, use_container_width=True)
+                          st.dataframe(display_erp_frame(pending_roster), hide_index=True, use_container_width=True)
                           st.caption("Guide mapping is saved. Mark entry becomes available when the administrator loads the evaluation roster and criteria.")
                   if not _cached_is_guide_entry_enabled():
                       st.markdown('<div class="section-card-amber"><h3>🔒 Guide Mark Entry — Currently Closed</h3></div>', unsafe_allow_html=True)
@@ -2708,7 +2709,7 @@ if tab_guide is not None:
                           st.warning("🔒 Your guide marks have been finalized and locked.")
 
                       if guide_students.empty:
-                          st.info(f"No students mapped to Guide ERP ID **{active_guide_erp}**.")
+                          st.info(f"No students mapped to Guide ERP ID **{display_erp(active_guide_erp)}**.")
                       elif guide_criteria_df.empty:
                           st.warning("Guide evaluation criteria have not been uploaded by Admin yet.")
                       else:
@@ -2807,7 +2808,7 @@ if tab_guide is not None:
                                       key="guide_final_submit",
                                       use_container_width=True,
                                   ):
-                                      db.submit_guide(norm_erp(active_guide_erp), active_guide_name, active_guide_email)
+                                      db.submit_guide(active_guide_erp, active_guide_name, active_guide_email)
                                       _clear_portal_read_cache()
                                       st.success("Your guide marks have been locked and submitted!")
                                       st.rerun()
@@ -3074,8 +3075,8 @@ if tab_guide is not None:
                                           st.error("Invalid marks:\n- " + "\n- ".join(val_errors))
                                       else:
                                           record = {
-                                              "Guide_ERP": norm_erp(active_guide_erp),
-                                              "Guide_Name": active_guide_name or g_info["guide_name_raw"],
+                                              "Guide_ERP": active_guide_erp,
+                                              "Guide_Name": display_erp_labels(active_guide_name or g_info["guide_name_raw"]),
                                               "Panel_No": stu_panel,
                                               "Reg_No": reg_no,
                                               "Student_Name": stu_name,
@@ -3096,7 +3097,7 @@ if tab_guide is not None:
               if guide_workspace == "💬 View Review Comments":
                   st.markdown('<div class="section-card"><h3>💬 Panel Review Comments for Your Guided Students</h3></div>', unsafe_allow_html=True)
                   if guide_students.empty:
-                      st.info(f"No students mapped to Guide ERP ID **{active_guide_erp}**.")
+                      st.info(f"No students mapped to Guide ERP ID **{display_erp(active_guide_erp)}**.")
                   else:
                       rev_key = f"g_comments_rev_filter_{active_guide_erp}"
                       # Migrate widget state from the previous label-only dropdown.
@@ -3123,12 +3124,12 @@ if tab_guide is not None:
                       if comments_df.empty:
                           st.info("No review comments found.")
                       else:
-                          st.dataframe(comments_df, use_container_width=True, hide_index=True)
-                          csv_bytes = comments_df.to_csv(index=False).encode("utf-8")
+                          st.dataframe(display_erp_frame(comments_df), use_container_width=True, hide_index=True)
+                          csv_bytes = display_erp_frame(comments_df).to_csv(index=False).encode("utf-8")
                           st.download_button(
                               "⬇️ Download Review Comments (.csv)",
                               data=csv_bytes,
-                              file_name=f"VIT_SCORE_Review_Comments_ERP_{active_guide_erp}.csv",
+                              file_name=f"VIT_SCORE_Review_Comments_{display_erp(active_guide_erp)}.csv",
                               mime="text/csv",
                               key=f"dl_g_comments_{active_guide_erp}",
                           )
@@ -3312,7 +3313,7 @@ if tab_admin is not None:
                               st.dataframe(preview_data["panels_df"], use_container_width=True, hide_index=True)
                           if preview_data["students_df"] is not None:
                               st.markdown("**Students Preview:**")
-                              st.dataframe(preview_data["students_df"].head(20), use_container_width=True, hide_index=True)
+                              st.dataframe(display_erp_frame(preview_data["students_df"].head(20)), use_container_width=True, hide_index=True)
 
                           mismatch = (preview_review != active_review_global)
                           if mismatch:
@@ -3478,7 +3479,7 @@ if tab_admin is not None:
                       if df_view.empty:
                           st.success("🎉 All entries have been submitted and locked!")
                       else:
-                          st.dataframe(df_view, use_container_width=True, hide_index=True)
+                          st.dataframe(display_erp_frame(df_view), use_container_width=True, hide_index=True)
 
                   if mark_admin_section == "Consolidated Summary":
                       st.subheader("Consolidated 4-Mark Summary")
@@ -3488,7 +3489,7 @@ if tab_admin is not None:
                               st.session_state["adm_consolidated_df"] = db.read_consolidated_summary()
                       if "adm_consolidated_df" in st.session_state:
                           st.caption("Current approved guide is shown. Load again after changes. Guide_Marks_Recorded_ERP identifies the guide linked to the saved mark.")
-                          st.dataframe(st.session_state["adm_consolidated_df"], use_container_width=True, hide_index=True)
+                          st.dataframe(display_erp_frame(st.session_state["adm_consolidated_df"]), use_container_width=True, hide_index=True)
                   
                   if mark_admin_section == "Unlock Entries":
                       submitted_df = _cached_read_submitted_panels(review_name=active_review_global)
@@ -3521,7 +3522,7 @@ if tab_admin is not None:
                           st.markdown("#### Unlock a Submitted Guide")
                           ug_1, ug_2, ug_3 = st.columns([2, 2, 1])
                           with ug_1:
-                              guide_to_unlock = st.selectbox("Guide ERP", sorted(submitted_guide_df["Guide_ERP"].apply(norm_erp).unique()), key="guide_unlock_select")
+                              guide_to_unlock = st.selectbox("Guide ERP", sorted(submitted_guide_df["Guide_ERP"].astype(str).unique()), format_func=display_erp, key="guide_unlock_select")
                           with ug_2:
                               guide_unlock_reason = st.text_input("Reason *", key="guide_unlock_reason").strip()
                           with ug_3:
@@ -3531,10 +3532,10 @@ if tab_admin is not None:
                                   if not guide_unlock_reason:
                                       st.error("Enter a reason.")
                                   else:
-                                      db.unlock_guide(norm_erp(guide_to_unlock))
+                                      db.unlock_guide(guide_to_unlock)
                                       _clear_portal_read_cache()
-                                      db.append_audit("GUIDE_UNLOCKED", admin_actor, "", norm_erp(guide_to_unlock), guide_unlock_reason)
-                                      st.success(f"Guide {guide_to_unlock} unlocked.")
+                                      db.append_audit("GUIDE_UNLOCKED", admin_actor, "", guide_to_unlock, guide_unlock_reason)
+                                      st.success(f"Guide {display_erp(guide_to_unlock)} unlocked.")
                                       st.rerun()
 
                   if mark_admin_section == "Audit Log":

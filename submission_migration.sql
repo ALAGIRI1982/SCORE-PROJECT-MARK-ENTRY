@@ -2,11 +2,6 @@
 -- automatically after initializing the existing guide-selection schema.
 -- Do not reset any existing table. Run using the trusted DB owner/server role.
 BEGIN;
-CREATE TABLE IF NOT EXISTS public.student_project_access (
-    reg_no TEXT PRIMARY KEY REFERENCES public.master_students(reg_no),
-    access_hash TEXT NOT NULL
-);
-ALTER TABLE public.student_project_access ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS public.project_submissions (
     reg_no TEXT PRIMARY KEY REFERENCES public.master_students(reg_no),
     programme TEXT NOT NULL,

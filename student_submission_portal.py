@@ -1,6 +1,7 @@
 """Student project submission and administration, backed exclusively by Supabase."""
 import time
 import pandas as pd
+from erp_ids import display_erp, display_erp_frame, display_erp_labels
 import streamlit as st
 from fpdf import FPDF
 import db
@@ -60,7 +61,8 @@ def generate_receipt_pdf(receipt):
                       ("Register Number","reg_no"),("Student Name","name"),("Project Type","project_type"),
                       ("Project Title","project_title"),("Domain","domain"),("Current Guide","guide"),
                       ("Guide ERP ID","guide_erp_id")):
-        pdf.multi_cell(0,7,safe(f"{label}: {receipt[key]}"))
+        value=display_erp(receipt[key]) if key=="guide_erp_id" else display_erp_labels(receipt[key]) if key=="guide" else receipt[key]
+        pdf.multi_cell(0,7,safe(f"{label}: {value}"))
         pdf.set_x(pdf.l_margin)
     pdf.ln(4)
     pdf.multi_cell(0,7,"Your submission is recorded. Sign in to the project portal for the latest guide assignment and abstract.")
@@ -184,7 +186,7 @@ def _admin():
         prog=st.selectbox("Programme",["All Programmes"]+sorted(frame["Programme"].astype(str).unique().tolist()))
         if prog!="All Programmes":
             frame=frame[frame["Programme"]==prog]
-        st.dataframe(frame,use_container_width=True,hide_index=True)
+        st.dataframe(display_erp_frame(frame),use_container_width=True,hide_index=True)
         if view=="Registered Students" and not frame.empty:
             reg=st.selectbox("Select student to download abstract",frame["Register_Number"].tolist())
             row=frame.loc[frame["Register_Number"]==reg].iloc[0]
@@ -244,7 +246,8 @@ def _student():
         st.subheader("Project Submission Receipt")
         for label,key in (("Submitted at","timestamp"),("Project title","project_title"),("Domain","domain"),
                           ("Project type","project_type"),("Current guide","guide"),("Guide ERP ID","guide_erp_id")):
-            st.write(f"**{label}:** {r[key]}")
+            value=display_erp(r[key]) if key=="guide_erp_id" else display_erp_labels(r[key]) if key=="guide" else r[key]
+            st.write(f"**{label}:** {value}")
         if st.button("Prepare receipt",key="submission_prepare_receipt"):
             st.session_state["submission_receipt_pdf"]=generate_receipt_pdf(r)
             st.session_state["submission_receipt_key"]=(reg,r["guide_erp_id"],r["guide"])
@@ -273,7 +276,7 @@ def _student():
                 st.info("No other active guides are available.")
             else:
                 target=st.selectbox("Requested new guide",list(available.itertuples(index=False)),
-                                    format_func=lambda x:f"{x.guide_name} ({x.guide_erp})")
+                                    format_func=lambda x:f"{display_erp_labels(x.guide_name)} ({display_erp(x.guide_erp)})")
                 if st.button("Submit Guide Change Request",key="submission_submit_change",type="primary"):
                     req=sb.request_change(reg,credential,target.guide_erp)
                     pc.guide_requests.clear()
@@ -293,7 +296,7 @@ def _student():
         title=st.text_input("Project Title *")
         domain=st.text_input("Domain *")
         guide=st.selectbox("Faculty Guide",list(guides.itertuples(index=False)),
-                           format_func=lambda x:f"{x.guide_name} ({x.guide_erp})")
+                           format_func=lambda x:f"{display_erp_labels(x.guide_name)} ({display_erp(x.guide_erp)})")
         pdf=st.file_uploader("Project Abstract (PDF, maximum 5 MB)",type=["pdf"])
         submit=st.form_submit_button("Submit Project",type="primary")
     if submit:

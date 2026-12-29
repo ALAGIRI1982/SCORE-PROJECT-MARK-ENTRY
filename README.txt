@@ -1,5 +1,50 @@
 # VIT SCORE Integrated Portal — Unified Admin Dashboard
 
+## Numeric ERP ID display — current update
+
+- Student receipts, guide dropdowns, faculty sign-in/OTP, guide-change reports,
+  evaluation previews, pending/consolidated marks exports, and Review 1/2 and
+  FAT scheduler reports show 10889 instead of ERP10889/ERPID10889.
+- Faculty uploads accept digits and recognized legacy numeric prefixes. New
+  nonnumeric ERP IDs are rejected. Numeric aliases match the existing faculty
+  key without renaming records or changing existing guide/marks foreign keys.
+  Ambiguous duplicate aliases are rejected, not merged.
+- The existing Supabase ERP-prefixed keys are intentionally retained internally
+  to preserve assignments, marks, locks, and audit history. Reports contain
+  numeric text (including leading zeros when provided as text); immutable
+  historical audit payloads and genuinely nonnumeric legacy identifiers are
+  retained rather than guessed or rewritten.
+- Install the complete package, including the new erp_ids.py module. No SQL
+  migration, database reset, or master re-upload is necessary solely for this
+  display/formatting change. Use a staging deployment to verify real logins.
+- All 18 focused ERP tests and the 12 optional-DOB tests passed offline.
+  The 73-test historical regression suite retains its previous 2 failures and
+  11 errors, without new failing test cases. Live Supabase, Streamlit and full
+  PDF/Word rendering were not available in this test environment.
+
+
+## Optional DOB student login — current update
+
+- Register Number is required; DOB can be omitted even if it exists in the
+  Student List. If supplied, the DOB must match the stored value.
+- The access-code screen, generation/reset/download controls and backend
+  dependency on access-code records have been removed.
+- No destructive migration is needed. Existing access-code tables, if present,
+  remain untouched but are not used by the new portal.
+- Existing students must sign in again after deploying the update. Other
+  administrator, guide and panel authentication methods are unchanged.
+- Run the focused offline tests from this package directory:
+  python -m unittest -v test_student_dob_workflow
+  All 12 focused tests passed; all sources passed syntax compilation.
+- The original archived regression suite (73 tests, with its root path adjusted
+  only for the test run) had 2 failures and 11 errors before the DOB change.
+  It had the same 13 failing/erroring tests afterward. This is not a verified
+  live Supabase/Streamlit deployment; test on a staging database first.
+- A blank DOB intentionally permits register-number-only login. Anyone who
+  knows a valid eligible register number may be able to sign in. Use stronger
+  authentication or restrict deployment access if confidentiality is required.
+
+
 ## Deploy
 1. Back up the existing Supabase database and Google Sheets project data.
 2. Keep the files in this package together. The updated db.py is included; do not
@@ -75,8 +120,14 @@ the register number, without modifying any existing guide assignment.
 An already submitted project is not edited by this change. Recognised IDs
 are also classified by their number in the Excel export and registration
 analytics; legacy unrecognised IDs retain their historical programme values.
-DOB is stored but is not currently required for student verification. Register
-number verification alone does not establish that a student owns that number.
+Student login uses Register Number and optional DOB. Leave DOB blank even if the
+Student List contains a DOB. When entered, DOB must match the stored value
+(DD/MM/YYYY or YYYY-MM-DD; common Excel date formats are accepted). Individual
+access codes and their administration menu are no longer used. The old database
+table is not dropped, and existing projects, PDFs, marks and guide mappings are
+unchanged. Existing student sessions must sign in again. Register-number-only
+verification is weak and does not establish ownership of that number; restrict
+access to trusted users or use stronger authentication before public deployment.
 
 ## Download
 Admin Dashboard > Student Submissions > Download Student Submission File (.xlsx)

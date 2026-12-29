@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 import numpy as np
 import pandas as pd
+from erp_ids import display_erp, display_erp_frame, display_erp_labels
 from PIL import Image
 from fpdf import FPDF, XPos, YPos
 from docx import Document
@@ -233,13 +234,13 @@ def load_submissions_file(file_path: str) -> pd.DataFrame:
             has_student = any("student" in v or "name" in v for v in row_vals)
             has_proj = any(k in v for v in row_vals for k in ("title", "guide", "gudie", "domain", "project"))
             if has_reg and has_student and has_proj:
-                df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx).dropna(how="all").reset_index(drop=True)
+                df = pd.read_excel(file_path, sheet_name=sheet, header=r_idx, dtype=object).dropna(how="all").reset_index(drop=True)
                 if best_df is None or len(df) > len(best_df):
                     best_df = df
                 break
     if best_df is None:
         target = "Submissions" if "Submissions" in xls.sheet_names else xls.sheet_names[0]
-        best_df = pd.read_excel(file_path, sheet_name=target).dropna(how="all").reset_index(drop=True)
+        best_df = pd.read_excel(file_path, sheet_name=target, dtype=object).dropna(how="all").reset_index(drop=True)
     best_df.columns = best_df.columns.astype(str).str.strip()
     return best_df
 
@@ -272,10 +273,10 @@ def load_fat_faculty_file(file_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     for r_idx in range(min(15, len(raw_ext))):
         row_vals = [str(v).strip().lower() for v in raw_ext.iloc[r_idx].tolist()]
         if any("name" in v or "external" in v for v in row_vals) and any("date" in v or "session" in v for v in row_vals):
-            df_ext = pd.read_excel(file_path, sheet_name=ext_sheet, header=r_idx).dropna(how="all").reset_index(drop=True)
+            df_ext = pd.read_excel(file_path, sheet_name=ext_sheet, header=r_idx, dtype=object).dropna(how="all").reset_index(drop=True)
             break
     if df_ext is None:
-        df_ext = pd.read_excel(file_path, sheet_name=ext_sheet).dropna(how="all").reset_index(drop=True)
+        df_ext = pd.read_excel(file_path, sheet_name=ext_sheet, dtype=object).dropna(how="all").reset_index(drop=True)
     df_ext.columns = df_ext.columns.astype(str).str.strip()
 
     raw_int = pd.read_excel(file_path, sheet_name=int_sheet, header=None)
@@ -283,10 +284,10 @@ def load_fat_faculty_file(file_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     for r_idx in range(min(15, len(raw_int))):
         row_vals = [str(v).strip().lower() for v in raw_int.iloc[r_idx].tolist()]
         if any("name" in v for v in row_vals) and any("rank" in v for v in row_vals):
-            df_int = pd.read_excel(file_path, sheet_name=int_sheet, header=r_idx).dropna(how="all").reset_index(drop=True)
+            df_int = pd.read_excel(file_path, sheet_name=int_sheet, header=r_idx, dtype=object).dropna(how="all").reset_index(drop=True)
             break
     if df_int is None:
-        df_int = pd.read_excel(file_path, sheet_name=int_sheet).dropna(how="all").reset_index(drop=True)
+        df_int = pd.read_excel(file_path, sheet_name=int_sheet, dtype=object).dropna(how="all").reset_index(drop=True)
     df_int.columns = df_int.columns.astype(str).str.strip()
 
     return df_ext, df_int
@@ -508,7 +509,7 @@ def _parse_fat_external_sheet(df_ext: pd.DataFrame) -> dict[str, list[dict]]:
             )
 
         ext_norm = normalize_name(raw_name)
-        erp_str = clean_mobile(row[erp_col]) if erp_col else ""
+        erp_str = display_erp(row[erp_col]) if erp_col else ""
         mob_str = clean_mobile(row[mob_col]) if mob_col else ""
         ext_display = format_faculty_display(raw_name, mob=mob_str, is_incharge=False)
 
@@ -567,12 +568,12 @@ def _parse_fat_internal_sheet(df_int: pd.DataFrame) -> tuple[list[dict], dict[st
     faculty_erp_map: dict[str, str] = {}
     if erp_col:
         for _, f_row in df_int.iterrows():
-            erp_str = clean_mobile(f_row[erp_col])
+            erp_str = display_erp(f_row[erp_col])
             if erp_str and f_row["Norm_Name"] not in faculty_erp_map:
                 faculty_erp_map[f_row["Norm_Name"]] = erp_str
 
     if erp_col:
-        df_int["_erp_num"] = pd.to_numeric(df_int[erp_col], errors="coerce").fillna(999999999)
+        df_int["_erp_num"] = pd.to_numeric(df_int[erp_col].map(display_erp), errors="coerce").fillna(999999999)
         df_sorted = df_int.sort_values(
             by=[rank_col, "_erp_num", name_col],
             ascending=[False, True, True],
@@ -590,7 +591,7 @@ def _parse_fat_internal_sheet(df_int: pd.DataFrame) -> tuple[list[dict], dict[st
         if not norm_n or norm_n in seen_norms:
             continue
         seen_norms.add(norm_n)
-        erp_str = clean_mobile(row[erp_col]) if erp_col else faculty_erp_map.get(norm_n, "")
+        erp_str = display_erp(row[erp_col]) if erp_col else faculty_erp_map.get(norm_n, "")
         mob_str = clean_mobile(row[mob_col]) if mob_col else ""
         mail_str = clean_email(row[mail_col]) if mail_col else ""
         internals.append({
@@ -1328,9 +1329,9 @@ def assign_fat_projects_and_panels(
         for idx, row in g_df.iterrows():
             chosen = min(prog_panels, key=lambda p: (len(p["projects"]), p["base_panel_no"]))
 
-            raw_guide = str(row[guide_col]).strip().upper() if guide_col and pd.notna(row[guide_col]) else ""
+            raw_guide = display_erp_labels(str(row[guide_col]).strip().upper() if guide_col and pd.notna(row[guide_col]) else "")
             raw_erp = (
-                clean_mobile(row[guide_erp_col])
+                display_erp(row[guide_erp_col])
                 if guide_erp_col and pd.notna(row[guide_erp_col])
                 else ""
             )
@@ -1603,7 +1604,7 @@ def build_examiner_summary_df(
         sorted_panels = sorted(set(info["panels"]))
         rows.append({
             "S.NO": s_no,
-            "ERP ID": info["ERP ID"],
+            "ERP ID": display_erp(info["ERP ID"]),
             "NAME": info["NAME"],
             "PANEL COUNT": len(sorted_panels),
             "PANEL NUMBER": ", ".join(f"P-{p}" for p in sorted_panels),
@@ -1796,7 +1797,7 @@ def _pdf_draw_examiner_summary_table(pdf: PanelSchedulePDF, title: str, df: pd.D
     for idx, row in df.iterrows():
         vals = [
             str(row["S.NO"]),
-            safe_str(row["ERP ID"]),
+            safe_str(display_erp(row["ERP ID"])),
             safe_str(row["NAME"]),
             str(row["PANEL COUNT"]),
             safe_str(row["PANEL NUMBER"]),
@@ -2182,7 +2183,7 @@ def export_schedule_pdf(panels: list[dict], logo_img: Image.Image, semester: str
                 safe_str(proj["project_title"]),
                 safe_str(proj["project_type"]),
                 safe_str(proj["domain"]),
-                safe_str(proj["guide_name"]),
+                safe_str(display_erp_labels(proj["guide_name"])),
             ]
             pdf.set_font("Helvetica", "", 7.6)
             max_lines = max(len(pdf.multi_cell(w - 2, line_h, val, dry_run=True, output="LINES")) for w, val in zip(col_widths, row_vals))
@@ -2295,7 +2296,7 @@ def _docx_add_examiner_summary_table(doc: Document, title: str, df: pd.DataFrame
         bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
         vals = [
             str(row["S.NO"]),
-            str(row["ERP ID"]),
+            str(display_erp(row["ERP ID"])),
             str(row["NAME"]),
             str(row["PANEL COUNT"]),
             str(row["PANEL NUMBER"]),
@@ -2592,7 +2593,7 @@ def export_schedule_docx(panels: list[dict], logo_img: Image.Image, semester: st
 
         for r_idx, proj in enumerate(panel["projects"]):
             bg = "F8FAFC" if r_idx % 2 == 1 else "FFFFFF"
-            row_vals = [str(r_idx + 1), proj["reg_no"], proj["student_name"], proj["project_title"], proj["project_type"], proj["domain"], proj["guide_name"]]
+            row_vals = [str(r_idx + 1), proj["reg_no"], proj["student_name"], proj["project_title"], proj["project_type"], proj["domain"], display_erp_labels(proj["guide_name"])]
             for c_idx, val in enumerate(row_vals):
                 align = WD_ALIGN_PARAGRAPH.CENTER if c_idx in (0, 1, 4, 5) else WD_ALIGN_PARAGRAPH.LEFT
                 _docx_format_cell(proj_tbl.rows[r_idx + 1].cells[c_idx], val, font_size=7.8, align=align, bg_hex=bg)
@@ -2638,15 +2639,15 @@ def export_allocation_excel(
             })
 
     with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
-        pd.DataFrame(panel_rows).to_excel(writer, sheet_name="Panel Allocation", index=False)
-        pd.DataFrame(project_rows).to_excel(writer, sheet_name="Project Details", index=False)
-        summary_df.to_excel(writer, sheet_name="Summary", index=False)
-        internal_summary_df.to_excel(writer, sheet_name="Internal Examiner Summary", index=False)
-        external_summary_df.to_excel(writer, sheet_name="External Examiner Summary", index=False)
+        display_erp_frame(pd.DataFrame(panel_rows)).to_excel(writer, sheet_name="Panel Allocation", index=False)
+        display_erp_frame(pd.DataFrame(project_rows)).to_excel(writer, sheet_name="Project Details", index=False)
+        display_erp_frame(summary_df).to_excel(writer, sheet_name="Summary", index=False)
+        display_erp_frame(internal_summary_df).to_excel(writer, sheet_name="Internal Examiner Summary", index=False)
+        display_erp_frame(external_summary_df).to_excel(writer, sheet_name="External Examiner Summary", index=False)
         ext_session_df.to_excel(writer, sheet_name="External Session Summary", index=False)
         ext_balance_df.to_excel(writer, sheet_name="External Load Balance", index=False)
         room_summary_df.to_excel(writer, sheet_name="Room Utilization", index=False)
-        workload_df.to_excel(writer, sheet_name="Faculty Workload", index=False)
+        display_erp_frame(workload_df).to_excel(writer, sheet_name="Faculty Workload", index=False)
         pd.DataFrame(audit_rows).to_excel(writer, sheet_name="Audit & Conflicts", index=False)
         for ws in writer.book.worksheets:
             ws.freeze_panes = "A2"

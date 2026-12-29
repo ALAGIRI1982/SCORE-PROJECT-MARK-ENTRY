@@ -19,9 +19,10 @@ from unittest.mock import Mock, patch
 import pandas as pd
 from openpyxl import load_workbook
 
+from erp_ids import display_erp_frame
 from file_contracts import FILE_FORMATS, SUBMISSION_COLUMNS, submission_excel_bytes, submission_export_frame, PROGRAMME_CODES, programme_from_register
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent if (Path(__file__).resolve().parent / "db.py").exists() else Path(__file__).resolve().parents[1]
 
 
 def load(name, path):
@@ -68,6 +69,7 @@ class UploadTests(unittest.TestCase):
             patch.object(backend, "ensure_guide_selection_schema"),
             patch.object(db, "get_engine", return_value=self.engine),
             patch.object(db, "log_audit"),
+            patch.object(db, "existing_guide_erp_keys", return_value=[]),
         ]
         for item in self.patches:
             item.start()
@@ -139,14 +141,14 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(tuple(c.value for c in ws[1]), SUBMISSION_COLUMNS)
         self.assertEqual(ws["B2"].value, "001ABC")
         self.assertEqual(ws["F2"].value, "Approved Guide")
-        self.assertEqual(ws["H2"].value, "ERP987")
+        self.assertEqual(ws["H2"].value, "987")
         self.assertEqual(ws["G2"].value, "In-House")
         self.assertEqual(ws["D2"].data_type, "s")  # formula-like title remains text
 
     def test_historical_submission_without_mapping(self):
         df = submission_export_frame(self.subs, pd.DataFrame())
         self.assertEqual(df.loc[0, "Guide_Name"], "Old Guide")
-        self.assertEqual(df.loc[0, "Guide_ERP_ID"], "ERP123")
+        self.assertEqual(df.loc[0, "Guide_ERP_ID"], "123")
 
     def test_empty_report_has_exact_header(self):
         ws = load_workbook(BytesIO(submission_excel_bytes(pd.DataFrame()))).active
@@ -281,7 +283,8 @@ class AutomaticGuideMappingTests(unittest.TestCase):
         self.engine.execute = Mock()
         for item in [patch.object(backend, "ensure_guide_selection_schema"),
                      patch.object(db, "get_engine", return_value=self.engine),
-                     patch.object(db, "log_audit")]:
+                     patch.object(db, "log_audit"),
+                     patch.object(db, "existing_guide_erp_keys", return_value=[])]:
             item.start()
             self.addCleanup(item.stop)
 
@@ -980,12 +983,12 @@ class AdminGuideMappingSyncTests(unittest.TestCase):
         fake_db.read_students.return_value = original
         fake_db.read_marks.side_effect = lambda **kw: saved if kw.get("is_guide") else pd.DataFrame()
         fake_backend.guide_evaluation_roster.return_value = current
-        ns.update({"io": io, "db": fake_db, "guide_db": fake_backend, "_strip_tz": lambda df: df,
+        ns.update({"io": io, "db": fake_db, "guide_db": fake_backend, "_strip_tz": display_erp_frame,
                    "REVIEW_OPTIONS": ("Review-1", "Review-2", "Final"),
                    "REVIEW_LABELS": {"Review-1": "Review 1", "Review-2": "Review 2", "Final": "Final Review"}})
         book = load_workbook(BytesIO(ns["make_backup_workbook"]()))
-        for sheet, expected in [("Students", "ERP456"), ("Original_Parsed_Students", "ERP123"),
-                                ("Guide_Marks", "ERP123")]:
+        for sheet, expected in [("Students", "456"), ("Original_Parsed_Students", "123"),
+                                ("Guide_Marks", "123")]:
             rows = list(book[sheet].values)
             self.assertEqual(rows[1][rows[0].index("Guide_ERP")], expected)
         fake_backend.guide_evaluation_roster.assert_called_once()

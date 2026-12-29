@@ -23,7 +23,7 @@ def render_master_uploads():
         with st.container(border=True):
             st.markdown(f"**{label}**")
             if key == "faculty":
-                st.caption("Rank is stored as supplied; no rank calculation or validation is performed.")
+                st.caption("ERP ID should be digits only, e.g. 10889. Rank is stored as supplied.")
             else:
                 st.caption("Register_Number and Student_Name are required. DOB may be blank or omitted.")
             uploaded = st.file_uploader(label, type=["xlsx", "csv"], key=f"adm_master_{key}",

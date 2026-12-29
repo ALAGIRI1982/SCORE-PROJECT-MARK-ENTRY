@@ -3,6 +3,7 @@ from io import BytesIO
 import re
 
 import pandas as pd
+from erp_ids import display_erp_frame
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -106,7 +107,7 @@ def submission_export_frame(submissions, assignments=None):
                 row = by_reg.loc[key]
                 output.at[idx, "Guide_Name"] = clean(row["guide_name"])
                 output.at[idx, "Guide_ERP_ID"] = clean(row["guide_erp"])
-    return output
+    return display_erp_frame(output)
 
 
 def submission_excel_bytes(submissions, assignments=None):
