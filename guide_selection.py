@@ -52,7 +52,7 @@ def ensure_guide_selection_schema() -> None:
         """,
         """
         CREATE TABLE IF NOT EXISTS gs_guides (
-            guide_id TEXT PRIMARY KEY,
+            guide_id TEXT PRIMARY KEY CHECK (guide_id ~ '^[0-9]+$'),
             name TEXT NOT NULL,
             email TEXT NOT NULL DEFAULT '',
             dept TEXT NOT NULL DEFAULT '',

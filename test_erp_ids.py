@@ -54,21 +54,23 @@ class ERPTests(unittest.TestCase):
             require_numeric_erp("FAC-ABC10889")
 
     def test_storage_compatibility(self):
-        self.assertEqual(storage_erp("10889"), "ERP10889")
-        self.assertEqual(storage_erp("ERPID10889"), "ERP10889")
-        self.assertEqual(storage_erp("ID10889"), "ID10889")
-        self.assertEqual(storage_erp("ERP10889"), "ERP10889")
+        self.assertEqual(storage_erp("10889"), "10889")
+        self.assertEqual(storage_erp("ERPID10889"), "10889")
+        self.assertEqual(storage_erp("ID10889"), "10889")
+        self.assertEqual(storage_erp("ERP10889"), "10889")
 
-    def test_resolve_existing_legacy_key_without_renaming(self):
-        for key in ("10889", "ERP10889", "ERPID10889", "ID10889"):
+    def test_resolve_migrated_numeric_key_and_reject_unmigrated_legacy(self):
+        self.assertEqual(resolve_erp_key("ERP10889", ["10889"]), "10889")
+        for key in ("ERP10889", "ERPID10889", "ID10889"):
             with self.subTest(key=key):
-                self.assertEqual(resolve_erp_key("10889", [key]), key)
-                self.assertEqual(resolve_erp_key("ERP10889", [key]), key)
+                with self.assertRaisesRegex(ValueError, "migration"):
+                    resolve_erp_key("10889", [key])
 
     def test_alias_collision_refuses_ambiguous_import(self):
         with self.assertRaisesRegex(ValueError, "Multiple faculty"):
             resolve_erp_key("10889", ["ERP10889", "ID10889"])
-        self.assertEqual(resolve_erp_key("ID10889", ["ERP10889", "ID10889"], prefer_exact=True), "ID10889")
+        with self.assertRaisesRegex(ValueError, "Multiple faculty"):
+            resolve_erp_key("ID10889", ["ERP10889", "ID10889"], prefer_exact=True)
 
     def test_display_copy_no_mapping_or_unrelated_fields_changed(self):
         original = pd.DataFrame([{
@@ -106,7 +108,7 @@ class ERPTests(unittest.TestCase):
 
     def test_unassigned_legacy_ids(self):
         self.assertEqual(display_erp("-"), "-")
-        self.assertEqual(resolve_erp_key("10889", []), "ERP10889")
+        self.assertEqual(resolve_erp_key("10889", []), "10889")
 
 
 class FacultyImportTests(unittest.TestCase):
@@ -129,17 +131,17 @@ class FacultyImportTests(unittest.TestCase):
     def test_prefixed_and_numeric_upload_identical(self):
         for value in ("ERP10889", "ERPID10889", "10889"):
             rows = self.backend.validate_guide_excel(excel([self.faculty(value)]))
-            self.assertEqual(rows.iloc[0]["guide_erp"], "ERP10889")
+            self.assertEqual(rows.iloc[0]["guide_erp"], "10889")
             self.assertEqual(rows.iloc[0]["rank"], "01")
 
     def test_duplicate_upload_aliases_rejected(self):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             self.backend.validate_guide_excel(excel([self.faculty("10889"), self.faculty("ERPID10889")]))
 
-    def test_import_reuses_legacy_key(self):
+    def test_import_reuses_migrated_numeric_key(self):
         conn = Mock()
         keys = conn.execute.return_value.scalars.return_value
-        keys.all.return_value = ["ID10889"]
+        keys.all.return_value = ["10889"]
         engine = Mock()
         @contextmanager
         def begin():
@@ -150,14 +152,20 @@ class FacultyImportTests(unittest.TestCase):
              patch.object(self.db, "log_audit"):
             self.assertEqual(self.backend.import_guides(excel([self.faculty("10889")]), "test"), 1)
         inserts = [c for c in conn.execute.call_args_list if "INSERT INTO public.guides" in c.args[0]]
-        self.assertEqual(inserts[0].args[1][0]["guide_erp"], "ID10889")
+        self.assertEqual(inserts[0].args[1][0]["guide_erp"], "10889")
         self.assertEqual(inserts[0].args[1][0]["mobile_no"], "0987654321")
 
-    def test_runtime_resolves_numeric_key_and_retains_trusted_key(self):
+    def test_unmigrated_faculty_master_detected_before_write(self):
+        conn = Mock()
+        conn.execute.return_value.scalars.return_value.all.return_value = ["ERP10889"]
+        with self.assertRaisesRegex(ValueError, "migration"):
+            self.db.existing_guide_erp_keys(conn)
+
+    def test_runtime_resolves_numeric_key(self):
         conn = Mock()
         conn.execute.return_value.scalars.return_value.all.return_value = ["10889"]
         self.assertEqual(self.db.resolve_guide_erp(conn, "10889"), "10889")
-        self.assertEqual(self.db.resolve_guide_erp(conn, "ERP00123"), "ERP00123")
+        self.assertEqual(self.db.resolve_guide_erp(conn, "ERP00123"), "00123")
 
 
 def scheduler_functions(filename, names):

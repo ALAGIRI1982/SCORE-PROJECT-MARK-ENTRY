@@ -1,27 +1,48 @@
 # VIT SCORE Integrated Portal — Unified Admin Dashboard
 
-## Numeric ERP ID display — current update
+## Numeric ERP IDs in Supabase — CURRENT UPDATE
 
-- Student receipts, guide dropdowns, faculty sign-in/OTP, guide-change reports,
-  evaluation previews, pending/consolidated marks exports, and Review 1/2 and
-  FAT scheduler reports show 10889 instead of ERP10889/ERPID10889.
-- Faculty uploads accept digits and recognized legacy numeric prefixes. New
-  nonnumeric ERP IDs are rejected. Numeric aliases match the existing faculty
-  key without renaming records or changing existing guide/marks foreign keys.
-  Ambiguous duplicate aliases are rejected, not merged.
-- The existing Supabase ERP-prefixed keys are intentionally retained internally
-  to preserve assignments, marks, locks, and audit history. Reports contain
-  numeric text (including leading zeros when provided as text); immutable
-  historical audit payloads and genuinely nonnumeric legacy identifiers are
-  retained rather than guessed or rewritten.
-- Install the complete package, including the new erp_ids.py module. No SQL
-  migration, database reset, or master re-upload is necessary solely for this
-  display/formatting change. Use a staging deployment to verify real logins.
-- All 18 focused ERP tests and the 12 optional-DOB tests passed offline.
-  The 73-test historical regression suite retains its previous 2 failures and
-  11 errors, without new failing test cases. Live Supabase, Streamlit and full
-  PDF/Word rendering were not available in this test environment.
+This package is not the prior display-only version. ERP fields are now stored as
+numeric TEXT such as 10163, not ERP10163, so leading zeros remain meaningful.
 
+Deployment order (important):
+1. Stop all portal activity/writers and create a full, restorable Supabase backup.
+   Test the migration on a staging database or restored backup first.
+2. Optionally run numeric_erp_preflight.sql in the SQL Editor. Both
+   invalid_or_blank and duplicate_numeric_ids must be zero.
+3. Execute the entire numeric_erp_migration.sql as the trusted database owner.
+   It runs in one transaction, checks aliases/collisions, locks related tables,
+   captures/restores foreign keys, updates linked guide identifiers, verifies
+   row counts and adds numeric-only checks. Unsupported schema extensions or
+   duplicate IDs abort without committing. Never run only selected statements.
+4. Verify the live count using
+   SELECT count(*) AS total_faculty,
+          count(*) FILTER (WHERE guide_erp !~ '^[0-9]+$') AS nonnumeric_erp_count
+   FROM public.guides;
+   The nonnumeric_erp_count must be zero. Verify mapping/mark counts as well.
+5. Only after migration succeeds, deploy this complete GitHub project package
+   and restart Streamlit. Existing ERP keys, selected guide sessions and old
+   prefixed writes are incompatible with the old portal, so do not resume it.
+   Sign in again and prepare fresh reports/schedules before downloading them.
+
+The migration covers the faculty master, guide assignments and requests,
+project submissions, student intake and scheduled rosters, both guide mark
+tables, guide submission locks and optional legacy gs_* guide tables. It
+discovers direct foreign keys and rejects unsupported dependencies rather than
+guessing. Historical audit payloads, students, remarks, marks, PDFs, and all
+non-ERP data are not intentionally rewritten. Mixed actor fields keep non-ERP
+values such as email. Existing uploaded reports are not retroactively changed.
+No record deletions or merges are performed. Successful migration is permanent
+until restored from backup, so preserve the backup independently.
+
+All 19 focused ERP tests and 12 optional-DOB tests passed offline. Python files
+and ZIP passed syntax/integrity checks; the original 73-test regression suite
+retains its previous 2 failures and 11 errors. PostgreSQL and live Supabase were
+not available for execution: SQL migration is reviewed but UNTESTED against a
+live or staging server. Do not assume compatibility with a modified live schema.
+If the script reports an error, do not deploy the new code; share the exact error.
+Check guide selection, a student receipt, guide marks and existing locks after
+the migration. Strongly restrict student portal access when DOB is optional.
 
 ## Optional DOB student login — current update
 
@@ -314,3 +335,36 @@ No extra SQL migration is required. The 73 offline regression tests include
 transfer/progress, lock, consolidated summary and Excel workbook checks.
 Test one approval and compare both guide logins and admin reports after
 deployment; the live Supabase database has not been tested in this environment.
+
+## Administrator: Clear All Portal Data
+1. Sign in through Admin Dashboard using the existing administrator credentials.
+2. Select Clear All Portal Data (separate from Clear Marks & Locks).
+3. Stop other portal usage and preferably take a separate Supabase backup.
+4. Select Prepare Full Data Backup and download the confidential ZIP. It
+   contains restore.sql, manifest.json and restore guidance. Save it securely.
+5. Check the download confirmation, type CLEAR ALL PORTAL DATA, and select
+   Permanently Clear All Portal Data. The backup expires after 15 minutes;
+   data changes require a new backup. An in-app backup is limited to 96 MiB
+   of raw JSON rows. Larger databases require an external full backup and a
+   database administrator-reviewed reset.
+6. Sign in again; upload the Faculty List (numeric ERP IDs), then Student
+   List (DOB optional). Reconfigure reviews and open submissions only when
+   ready.
+
+The reset uses a fixed allowlist of existing SCORE portal tables, checks a
+content fingerprint while holding exclusive locks, then uses transactional
+TRUNCATE RESTART IDENTITY RESTRICT and verifies that each table is empty.
+Three safety settings are inserted as false. The current session is cleared;
+other browser sessions must be closed manually. No schema, Supabase Auth,
+Storage, secrets or source code are deleted. Marks-only reset is unchanged.
+The backup is a data-only logical backup of the existing portal tables; it
+includes database-stored PDF bytes and access hashes. Restore into an empty
+compatible staging schema, not a live portal. Legacy prefixed ERP backups
+require their original schema. This feature intentionally does not invoke the
+numeric ERP migration or schema initialization. After clearing legacy data,
+ordinary schema initialization can run; follow the numeric ERP migration
+instructions if constraints or legacy schema still need to be updated.
+
+Offline checks: 41 focused reset, DOB and ERP tests pass. The historical
+73-test suite retains the same 2 failures and 11 errors as the preceding
+version. No live Supabase reset, restore or Streamlit UI test was performed.

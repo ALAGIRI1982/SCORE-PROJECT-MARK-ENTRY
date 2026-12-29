@@ -1,8 +1,8 @@
-"""ERP identifiers: numeric public representation; preserve existing database keys.
+"""ERP identifiers: numeric text storage and numeric display after database migration.
 
 IDs are strings, never floats/integers in persisted reports (leading zeros matter).
-Only recognised numeric prefixes are removed. Unrecognised legacy identifiers
-are not guessed or rewritten.
+Only recognised numeric prefixes are removed. Unrecognised identifiers are
+rejected for database storage, not guessed or rewritten.
 """
 from __future__ import annotations
 import re
@@ -48,35 +48,27 @@ def require_numeric_erp(value) -> str:
 
 
 def storage_erp(value) -> str:
-    """Keep the established ERP-prefixed database convention for new records."""
-    raw = erp_text(value).upper()
-    numeric = display_erp(raw)
-    if numeric.isascii() and numeric.isdigit():
-        # Older versions could store ID123 after being given ERPID123.
-        # Preserve that raw key when it comes from an existing row.
-        if re.fullmatch(r"ID[0-9]+", raw):
-            return raw
-        return "ERP" + numeric
-    return re.sub(r"^ERP[-:]?", "", re.sub(r"\s+", "", raw))
+    """Store the employee identifier as digits only; preserve leading zeros."""
+    return require_numeric_erp(value)
 
 
 def resolve_erp_key(value, existing_keys, *, prefer_exact=False) -> str:
-    """Look up an existing DB key by numeric ID without renaming it.
+    """Resolve numeric identities against the migrated database.
 
-    Refuse ambiguous aliases rather than silently choosing one faculty record.
-    Trusted callers may retain an exact, already selected database key.
+    Stop on an unmigrated legacy alias instead of creating a duplicate faculty
+    master record. Raw prefixed input is accepted and normalized to digits.
     """
     raw = erp_text(value)
-    shown = display_erp(raw)
+    shown = storage_erp(raw)
     if not shown:
         return ""
     keys = [erp_text(k) for k in existing_keys]
-    if prefer_exact and raw in keys:
-        return raw
-    matches = list(dict.fromkeys(k for k in keys if display_erp(k).upper() == shown.upper()))
+    matches = list(dict.fromkeys(k for k in keys if display_erp(k) == shown))
     if len(matches) > 1:
         raise ValueError(f"Multiple faculty records match ERP ID {shown}. Reconcile the faculty master before continuing.")
-    return matches[0] if matches else storage_erp(raw)
+    if matches and matches[0] != shown:
+        raise ValueError("ERP database migration is required before updating this faculty record.")
+    return shown
 
 
 def display_erp_labels(value):

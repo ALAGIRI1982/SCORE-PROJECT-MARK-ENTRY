@@ -58,6 +58,9 @@ def render_help():
 
 def render():
     # The workspace title is already rendered in the shared header by app.py.
+    if "portal_reset_success" in st.session_state:
+        count = st.session_state.pop("portal_reset_success")
+        st.success(f"Portal reset complete. {count:,} records cleared. Please sign in again.")
     if not admin_auth.is_authenticated():
         admin_auth.render_login()
         return
@@ -68,7 +71,7 @@ def render():
         st.rerun()
 
     options = ["File Uploads", "Help Menu", "Student Submissions",
-               "Review 1 & 2 Scheduler", "Final Review / FAT Scheduler", "Mark Evaluation"]
+               "Review 1 & 2 Scheduler", "Final Review / FAT Scheduler", "Mark Evaluation", "Clear All Portal Data"]
     # Safely migrate a session whose previously selected admin tab was removed.
     if st.session_state.get("unified_admin_workspace") not in options:
         st.session_state["unified_admin_workspace"] = (
@@ -82,6 +85,9 @@ def render():
     elif workspace == "Student Submissions":
         st.session_state.vit_active_section = "Admin Submissions"
         runpy.run_path(str(Path(__file__).with_name("student_submission_portal.py")))
+    elif workspace == "Clear All Portal Data":
+        from portal_reset import render as render_reset
+        render_reset()
     else:
         st.session_state.vit_active_section = "Admin Setup"
         st.session_state.unified_mark_workspace = workspace

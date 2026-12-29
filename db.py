@@ -73,15 +73,15 @@ def norm_erp(val: Any) -> str:
 
 
 def existing_guide_erp_keys(conn) -> list[str]:
-    return list(conn.execute(text("SELECT guide_erp FROM public.guides")).scalars().all())
+    keys = list(conn.execute(text("SELECT guide_erp FROM public.guides")).scalars().all())
+    if any(not str(k).isascii() or not str(k).isdigit() for k in keys):
+        raise ValueError("Run the numeric ERP database migration before updating faculty or roster records.")
+    return keys
 
 
 def resolve_guide_erp(conn, value) -> str:
-    """Use trusted stored keys directly; resolve numeric/legacy input safely."""
-    raw = erp_text(value)
-    if re.fullmatch(r"(?:ERP|ID)[0-9]+", raw):
-        return raw
-    return resolve_erp_key(raw, existing_guide_erp_keys(conn), prefer_exact=True) if raw else ""
+    """Resolve all guide inputs to the migrated numeric text ERP identifier."""
+    return storage_erp(value)
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -128,7 +128,7 @@ def _apply_base_schema() -> None:
         "ALTER TABLE public.review_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
         """
         CREATE TABLE IF NOT EXISTS public.guides (
-            guide_erp TEXT PRIMARY KEY,
+            guide_erp TEXT PRIMARY KEY CHECK (guide_erp ~ '^[0-9]+$'),
             guide_name TEXT NOT NULL DEFAULT '',
             guide_email TEXT NOT NULL DEFAULT '',
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -260,6 +260,8 @@ def _apply_base_schema() -> None:
     with eng.begin() as conn:
         for stmt in stmts:
             conn.execute(text(stmt))
+        if conn.execute(text("SELECT 1 FROM public.guides WHERE guide_erp !~ '^[0-9]+$' LIMIT 1")).first():
+            raise ValueError("Run numeric_erp_migration.sql in Supabase before starting this portal.")
 
 
 def log_audit(

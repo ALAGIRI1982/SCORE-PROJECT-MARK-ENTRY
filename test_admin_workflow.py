@@ -115,7 +115,7 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(backend.import_guides(data, "admin"), 2)
         sql, params = self.engine.calls[0]
         self.assertIn("rank=EXCLUDED.rank", sql)
-        self.assertEqual(params[0], {"guide_name": "Faculty A", "guide_erp": "ERP00123",
+        self.assertEqual(params[0], {"guide_name": "Faculty A", "guide_erp": "00123",
                                      "designation": "Professor", "mobile_no": "0123456789",
                                      "guide_email": "guide@example.org", "rank": "07"})
         self.assertEqual(params[1]["rank"], "Provided rank")
@@ -130,10 +130,10 @@ class ExportTests(unittest.TestCase):
     def setUp(self):
         self.subs = pd.DataFrame([{"Programme": "MCA", "Register_Number": "001ABC", "Student_Name": "Student One",
             "Project_Type": "In-House", "Project_Title": "=SUM(1,2)", "Domain": "AI", "Guide_Name": "Old Guide",
-            "Guide_ERP_ID": "ERP123", "Abstract_Link": "https://example.org/abstract.pdf"}])
+            "Guide_ERP_ID": "123", "Abstract_Link": "https://example.org/abstract.pdf"}])
 
     def test_exact_export_column_order_and_current_guide(self):
-        assignments = pd.DataFrame([{"reg_no": "001ABC", "guide_name": "Approved Guide", "guide_erp": "ERP987"}])
+        assignments = pd.DataFrame([{"reg_no": "001ABC", "guide_name": "Approved Guide", "guide_erp": "987"}])
         out = submission_excel_bytes(self.subs, assignments)
         wb = load_workbook(BytesIO(out))
         self.assertEqual(wb.sheetnames, ["Submissions"])
@@ -254,11 +254,11 @@ class AuthenticationTests(unittest.TestCase):
     def test_expired_session_clears_sensitive_state(self):
         self.st.session_state.update(admin_logged_in=True, admin_login_at=time.time()-3601,
                                      submission_admin_logged_in=True, adm_master_student="file",
-                                     pending_upload_preview="old", active_guide_erp="ERP123")
+                                     pending_upload_preview="old", active_guide_erp="123")
         self.assertFalse(self.auth.is_authenticated())
         self.assertNotIn("admin_logged_in", self.st.session_state)
         self.assertNotIn("adm_master_student", self.st.session_state)
-        self.assertEqual(self.st.session_state["active_guide_erp"], "ERP123")
+        self.assertEqual(self.st.session_state["active_guide_erp"], "123")
 
     def test_shared_session_and_logout(self):
         self.st.session_state.update(admin_logged_in=True, admin_login_at=time.time(), admin_user_saved="primary")
@@ -299,7 +299,7 @@ class AutomaticGuideMappingTests(unittest.TestCase):
     def test_open_submission_automatically_saves_mapping_without_legacy_window(self):
         self.engine.execute.side_effect = [
             self.result(first=types.SimpleNamespace(programme="MCA")),
-            self.result(first=("ERP123",)),
+            self.result(first=("123",)),
             self.result(), self.result(), self.result()
         ]
         status = Mock(return_value=True)
@@ -307,7 +307,7 @@ class AutomaticGuideMappingTests(unittest.TestCase):
         status.assert_called_once()
         calls = self.engine.execute.call_args_list
         self.assertTrue(any("INSERT INTO public.guide_selections" in c.args[0] for c in calls))
-        self.assertTrue(any(c.args[1] == {"reg": "25MCA001", "erp": "ERP123"}
+        self.assertTrue(any(c.args[1] == {"reg": "25MCA001", "erp": "123"}
                             for c in calls if len(c.args) > 1))
         self.assertFalse(any("selection_config" in c.args[0] for c in calls))
 
@@ -324,7 +324,7 @@ class AutomaticGuideMappingTests(unittest.TestCase):
     def test_blank_programme_is_derived_and_stale_master_programme_corrected(self):
         self.engine.execute.side_effect = [
             self.result(first=types.SimpleNamespace(programme="MCA")),
-            self.result(first=("ERP123",)),
+            self.result(first=("123",)),
             self.result(), self.result(), self.result()
         ]
         backend.make_initial_selection("24bca0001", "123", submission_is_open=lambda: True)
@@ -375,7 +375,7 @@ class AutomaticGuideMappingTests(unittest.TestCase):
     def test_initial_selection_cannot_replace_previous_mapping(self):
         self.engine.execute.side_effect = [
             self.result(first=types.SimpleNamespace(programme="MCA")),
-            self.result(first=("ERP123",)),
+            self.result(first=("123",)),
             self.result(first=(1,))
         ]
         with self.assertRaisesRegex(ValueError, "already assigned"):
@@ -386,7 +386,7 @@ class AutomaticGuideMappingTests(unittest.TestCase):
     def test_new_change_request_uses_independent_live_control(self):
         self.engine.execute.side_effect = [
             self.result(first=("true",)),
-            self.result(first=("ERP123",)), self.result(first=(1,)), self.result(),
+            self.result(first=("123",)), self.result(first=(1,)), self.result(),
             self.result(scalar=42)
         ]
         self.assertEqual(backend.request_guide_change("25MCA001", "456"), 42)
@@ -398,7 +398,7 @@ class AutomaticGuideMappingTests(unittest.TestCase):
 
     def test_duplicate_request_still_rejected_when_enabled(self):
         self.engine.execute.side_effect = [
-            self.result(first=("true",)), self.result(first=("ERP123",)),
+            self.result(first=("true",)), self.result(first=("123",)),
             self.result(first=(1,)), self.result(first=(1,))
         ]
         with self.assertRaisesRegex(ValueError, "already have a pending"):
@@ -409,22 +409,22 @@ class AutomaticGuideMappingTests(unittest.TestCase):
 
     def test_pending_approval_no_longer_needs_separate_deadline(self):
         pending = {"status": "PENDING", "student_reg_no": "25MCA001",
-                   "old_guide_erp": "ERP123", "new_guide_erp": "ERP456"}
+                   "old_guide_erp": "123", "new_guide_erp": "456"}
         self.engine.execute.side_effect = [
             self.result(mapping=pending), self.result(first=(1,)),
-            self.result(first=("ERP123",)), self.result(), self.result()
+            self.result(first=("123",)), self.result(), self.result()
         ]
         backend.respond_to_change(42, "456", True)
         calls = self.engine.execute.call_args_list
         self.assertFalse(any("selection_config" in c.args[0] for c in calls))
         self.assertTrue(any("UPDATE public.guide_selections" in c.args[0] and
-                            c.args[1]["new"] == "ERP456" for c in calls))
+                            c.args[1]["new"] == "456" for c in calls))
         self.assertFalse(any("public.app_settings" in c.args[0] for c in calls))
 
     def test_only_target_guide_can_approve(self):
         self.engine.execute.side_effect = [
             self.result(mapping={"status": "PENDING", "student_reg_no": "25MCA001",
-                                 "old_guide_erp": "ERP123", "new_guide_erp": "ERP456"})
+                                 "old_guide_erp": "123", "new_guide_erp": "456"})
         ]
         with self.assertRaises(PermissionError):
             backend.respond_to_change(42, "999", True)
@@ -432,18 +432,18 @@ class AutomaticGuideMappingTests(unittest.TestCase):
 
     def test_guide_roster_uses_current_mapping_but_preserves_scheduled_rows(self):
         roster = pd.DataFrame([
-            {"Reg_No": "25mca001", "Guide_ERP": "ERP123", "Guide_Name": "Old Guide", "Panel_No": "P01"},
-            {"Reg_No": "25MCA002", "Guide_ERP": "ERP999", "Guide_Name": "Legacy Guide", "Panel_No": "P02"}
+            {"Reg_No": "25mca001", "Guide_ERP": "123", "Guide_Name": "Old Guide", "Panel_No": "P01"},
+            {"Reg_No": "25MCA002", "Guide_ERP": "999", "Guide_Name": "Legacy Guide", "Panel_No": "P02"}
         ])
         assignments = pd.DataFrame([
-            {"reg_no": "25MCA001", "guide_erp": "ERP456", "guide_name": "New Guide"},
-            {"reg_no": "25MCA003", "guide_erp": "ERP456", "guide_name": "New Guide"},
+            {"reg_no": "25MCA001", "guide_erp": "456", "guide_name": "New Guide"},
+            {"reg_no": "25MCA003", "guide_erp": "456", "guide_name": "New Guide"},
         ])
         result = backend.apply_current_guide_mapping(roster, assignments)
-        self.assertEqual(result.Guide_ERP.tolist(), ["ERP456", "ERP999"])
+        self.assertEqual(result.Guide_ERP.tolist(), ["456", "999"])
         self.assertEqual(result.Guide_Name.tolist(), ["New Guide", "Legacy Guide"])
         self.assertEqual(result.Panel_No.tolist(), ["P01", "P02"])
-        self.assertEqual(roster.Guide_ERP.tolist(), ["ERP123", "ERP999"])
+        self.assertEqual(roster.Guide_ERP.tolist(), ["123", "999"])
 
     def test_previously_unscheduled_assignments_are_visible_without_grading(self):
         assigned = pd.DataFrame([{"Reg_No": "25MCA001", "Student_Name": "One", "Programme": "MCA"},
@@ -557,18 +557,18 @@ class NavigationTests(unittest.TestCase):
             self.portal = load("_test_requests_portal", "guide_selection_portal.py")
 
     def test_requests_reuse_authenticated_guide_session(self):
-        self.st.session_state.update(active_guide_erp="ERP123",
+        self.st.session_state.update(active_guide_erp="123",
                                      active_guide_email="guide@example.org",
                                      guide_login_at=time.time())
         cache = types.ModuleType("portal_cache")
         cache.guide_requests = self.gs.guide_pending_requests
         with patch.dict(sys.modules, {"portal_cache": cache}):
             self.portal.render_guide_requests()
-        self.gs.guide_pending_requests.assert_called_once_with("ERP123")
+        self.gs.guide_pending_requests.assert_called_once_with("123")
         self.st.info.assert_called_once_with("No pending guide-change requests.")
 
     def test_requests_require_unexpired_otp_session(self):
-        self.st.session_state.update(active_guide_erp="ERP123",
+        self.st.session_state.update(active_guide_erp="123",
                                      active_guide_email="guide@example.org",
                                      guide_login_at=time.time()-1801)
         self.portal.render_guide_requests()
@@ -626,7 +626,7 @@ class FastMarkSaveTests(unittest.TestCase):
         self.assertIn("public.guide_mark_details", sql)
         self.assertIn("public.guide_submissions", sql)
         self.assertIn("FROM saved RETURNING 1", sql)
-        self.assertEqual(params["erp"], "ERP123")
+        self.assertEqual(params["erp"], "123")
         self.assertEqual(params["total"], "AB")
         self.assertEqual(params["scores"], '{"Presentation": "AB"}')
         self.engine.begin.assert_called_once()
@@ -804,7 +804,7 @@ class ProgrammeDerivationTests(unittest.TestCase):
         data = pd.DataFrame([{"Programme": "MCA", "Register_Number": "24BCA0001",
             "Student_Name": "Test Student", "Project_Title": "Test Project",
             "Domain": "AI", "Guide_Name": "Guide", "Project Type": "In-House",
-            "Guide_ERP_ID": "ERP123"}])
+            "Guide_ERP_ID": "123"}])
         ws = load_workbook(BytesIO(submission_excel_bytes(data))).active
         self.assertEqual(tuple(c.value for c in ws[1]), SUBMISSION_COLUMNS)
         self.assertEqual(ws["A2"].value, "BCA")
@@ -902,9 +902,9 @@ class AdminGuideMappingSyncTests(unittest.TestCase):
     def roster(self):
         return pd.DataFrame([
             {"Reg_No": "24MCA0001", "Student_Name": "First Student", "Programme": "MCA",
-             "Panel_No": "4", "Guide_ERP": "ERP456", "Guide_Name": "New Guide"},
+             "Panel_No": "4", "Guide_ERP": "456", "Guide_Name": "New Guide"},
             {"Reg_No": "24MCA0002", "Student_Name": "Second Student", "Programme": "MCA",
-             "Panel_No": "5", "Guide_ERP": "ERP456", "Guide_Name": "New Guide"},
+             "Panel_No": "5", "Guide_ERP": "456", "Guide_Name": "New Guide"},
         ])
 
     def helpers(self, names):
@@ -921,7 +921,7 @@ class AdminGuideMappingSyncTests(unittest.TestCase):
         panel = pd.DataFrame([{"review_name": "Review 1", "reg_no": "24MCA0001",
                               "status": "PRESENT", "total_marks": 26, "remarks": "Review comment",
                               "updated_at": "2026-12-23"}])
-        guide = pd.DataFrame([{"reg_no": "24MCA0001", "guide_erp": "ERP123",
+        guide = pd.DataFrame([{"reg_no": "24MCA0001", "guide_erp": "123",
                               "status": "PRESENT", "total_marks": 12, "remarks": "Saved guide marks"}])
         with patch.object(db, "_compat_ensure_schema"), patch.object(db, "_ensure_approved_mapping_schema"), \
              patch.object(db, "get_engine", return_value=MockEngine()), \
@@ -930,44 +930,44 @@ class AdminGuideMappingSyncTests(unittest.TestCase):
         self.assertEqual(read.call_args_list[0].args[0], db.CURRENT_STUDENT_ROSTER_SQL)
         self.assertEqual(read.call_args_list[0].kwargs["params"], {"r": "TEST"})
         first = result.loc["24MCA0001"]
-        self.assertEqual(first["Guide_ERP"], "ERP456")
+        self.assertEqual(first["Guide_ERP"], "456")
         self.assertEqual(first["Guide_Name"], "New Guide")
         self.assertEqual(first["Panel_No"], "4")
         self.assertEqual(first["Review-1_Total_Marks"], "26")
         self.assertEqual(first["Review-1_Remarks"], "Review comment")
         self.assertEqual(first["Guide_Total_Marks"], 12)
-        self.assertEqual(first["Guide_Marks_Recorded_ERP"], "ERP123")
-        self.assertEqual(guide.iloc[0]["guide_erp"], "ERP123")
+        self.assertEqual(first["Guide_Marks_Recorded_ERP"], "123")
+        self.assertEqual(guide.iloc[0]["guide_erp"], "123")
         self.assertEqual(len(result), 2)
 
     def test_pending_counts_transfers_against_current_guide_not_previous_guide(self):
         ns = self.helpers({"_guide_by_register", "_guide_progress", "_pending_guide_entries",
                            "norm_erp", "extract_erp_from_guide_text"})
-        guides = pd.DataFrame([{"Guide_ERP": "ERP123", "Guide_Name": "Previous Guide"},
-                               {"Guide_ERP": "ERP456", "Guide_Name": "New Guide"},
-                               {"Guide_ERP": "ERP789", "Guide_Name": "Unused Guide"}])
-        marks = pd.DataFrame([{"Reg_No": "24MCA0001", "Guide_ERP": "ERP123"},
-                              {"Reg_No": "24MCA0001", "Guide_ERP": "ERP123"},
-                              {"Reg_No": "24MCA9999", "Guide_ERP": "ERP123"}])
-        locks = pd.DataFrame([{"Guide_ERP": "ERP456"}])
+        guides = pd.DataFrame([{"Guide_ERP": "123", "Guide_Name": "Previous Guide"},
+                               {"Guide_ERP": "456", "Guide_Name": "New Guide"},
+                               {"Guide_ERP": "789", "Guide_Name": "Unused Guide"}])
+        marks = pd.DataFrame([{"Reg_No": "24MCA0001", "Guide_ERP": "123"},
+                              {"Reg_No": "24MCA0001", "Guide_ERP": "123"},
+                              {"Reg_No": "24MCA9999", "Guide_ERP": "123"}])
+        locks = pd.DataFrame([{"Guide_ERP": "456"}])
         result = ns["_pending_guide_entries"](self.roster(), guides, marks, locks)
-        self.assertEqual(list(result["Guide_ERP"]), ["ERP456"])
+        self.assertEqual(list(result["Guide_ERP"]), ["456"])
         self.assertEqual(result.iloc[0]["Evaluated / Total"], "1 / 2")
         self.assertEqual(result.iloc[0]["Status"], "LOCKED - Admin unlock required")
-        self.assertEqual(marks.iloc[0]["Guide_ERP"], "ERP123")
+        self.assertEqual(marks.iloc[0]["Guide_ERP"], "123")
         unlocked = ns["_pending_guide_entries"](self.roster(), guides, marks, pd.DataFrame())
         self.assertEqual(unlocked.iloc[0]["Status"], "PENDING")
         totals, counts, locked = ns["_guide_progress"](self.roster(), marks, locks)
-        self.assertEqual((totals["ERP456"], counts["ERP456"]), (2, 1))
-        self.assertIn("ERP456", locked)
+        self.assertEqual((totals["456"], counts["456"]), (2, 1))
+        self.assertIn("456", locked)
 
     def test_completed_locked_guide_not_pending(self):
         ns = self.helpers({"_guide_by_register", "_guide_progress", "_pending_guide_entries",
                            "norm_erp", "extract_erp_from_guide_text"})
-        marks = pd.DataFrame([{"Reg_No": "24MCA0001", "Guide_ERP": "ERP123"},
-                              {"Reg_No": "24MCA0002", "Guide_ERP": "ERP456"}])
-        guides = pd.DataFrame([{"Guide_ERP": "ERP456", "Guide_Name": "New Guide"}])
-        locks = pd.DataFrame([{"Guide_ERP": "ERP456"}])
+        marks = pd.DataFrame([{"Reg_No": "24MCA0001", "Guide_ERP": "123"},
+                              {"Reg_No": "24MCA0002", "Guide_ERP": "456"}])
+        guides = pd.DataFrame([{"Guide_ERP": "456", "Guide_Name": "New Guide"}])
+        locks = pd.DataFrame([{"Guide_ERP": "456"}])
         self.assertTrue(ns["_pending_guide_entries"](self.roster(), guides, marks, locks).empty)
 
     def test_workbook_shows_current_assignments_and_keeps_original_roster(self):
@@ -978,8 +978,8 @@ class AdminGuideMappingSyncTests(unittest.TestCase):
                      "read_submitted_guides", "read_consolidated_summary", "read_audit_log"):
             getattr(fake_db, name).return_value = pd.DataFrame()
         current = self.roster()
-        original = current.assign(Guide_ERP="ERP123", Guide_Name="Previous Guide")
-        saved = pd.DataFrame([{"Reg_No": "24MCA0001", "Guide_ERP": "ERP123", "Total_Marks": 12}])
+        original = current.assign(Guide_ERP="123", Guide_Name="Previous Guide")
+        saved = pd.DataFrame([{"Reg_No": "24MCA0001", "Guide_ERP": "123", "Total_Marks": 12}])
         fake_db.read_students.return_value = original
         fake_db.read_marks.side_effect = lambda **kw: saved if kw.get("is_guide") else pd.DataFrame()
         fake_backend.guide_evaluation_roster.return_value = current
