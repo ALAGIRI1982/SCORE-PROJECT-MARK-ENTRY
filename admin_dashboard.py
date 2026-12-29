@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 import admin_auth
+from admin_help import render_context, render_manual
 from file_contracts import FILE_FORMATS, SUBMISSION_COLUMNS
 
 
@@ -15,6 +16,7 @@ def render_master_uploads():
     import portal_cache as pc
     from portal_performance import measure
     st.subheader("Input file uploads")
+    render_context("setup")
     st.caption("Excel (.xlsx) or CSV. Uploads update existing master records by ID; they do not delete other records or guide assignments.")
     for label, importer, key in (
         ("Faculty List", gs.import_guides, "faculty"),
@@ -40,6 +42,7 @@ def render_master_uploads():
 
 def render_help():
     admin_auth.require_admin()
+    render_manual()
     st.subheader("Help Menu — Input file formats")
     st.table(pd.DataFrame([
         {"File Name": name, "Columns": ", ".join(columns), "Notes": notes}

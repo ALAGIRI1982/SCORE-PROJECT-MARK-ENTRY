@@ -286,6 +286,8 @@ def render():
 
     admin_auth.require_admin()
     st.subheader("Clear All Portal Data")
+    from admin_help import render_context
+    render_context("reset")
     st.error("Permanent reset: all faculty, students, submissions and PDF abstracts, guide mappings, schedules, review runs, marks, criteria, access hashes and audit records will be removed.")
     st.write("Database tables, portal code, admin login and Supabase connection are preserved. New submissions, guide-change requests and guide marks will be closed.")
     st.warning("Before continuing, pause all portal activity and take a separate Supabase backup if available. Existing user sessions should be closed. Keep the downloaded backup confidential.")

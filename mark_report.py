@@ -25,6 +25,7 @@ import streamlit as st
 
 import db
 import admin_auth
+from admin_help import render_context
 import guide_selection_backend as guide_db
 
 
@@ -278,6 +279,7 @@ def _render_review_scheduler():
     # The institution logo is common to both stages, so it deliberately uses
     # one stable widget key and remains selected when the stage is switched.
     mode = 'Review-1' if stage.startswith('Review-1') else 'Review-2'
+    render_context('review1' if mode == 'Review-1' else 'review2')
     stage_key = mode.lower().replace('-', '_')
     semester = st.text_input('Semester', key='adm_review_semester', placeholder='e.g. III Semester')
     exam_title = st.text_input('Exam title', value=mode, key=f'adm_review_title_{stage_key}')
@@ -336,6 +338,7 @@ def _render_fat_scheduler():
         st.error(f'Could not load FAT scheduler backend: {_scheduler_import_error_text}')
         return
     st.markdown('#### Final Review / FAT Panel Scheduler')
+    render_context('fat')
     semester = st.text_input('Semester', key='adm_fat_semester', placeholder='e.g. VI Semester')
     exam_title = st.text_input('Exam title', value='FAT', key='adm_fat_title')
     c1, c2 = st.columns(2)
@@ -3163,6 +3166,14 @@ if tab_admin is not None:
                        "Consolidated Summary", "Unlock Entries", "Audit Log"],
                       horizontal=True, key="adm_mark_eval_section"
                   )
+                  render_context({
+                      "Settings & Uploads": "mark_settings",
+                      "Live Progress & Export": "live",
+                      "Pending Entries": "pending",
+                      "Consolidated Summary": "summary",
+                      "Unlock Entries": "unlock",
+                      "Audit Log": "mark_audit",
+                  }[mark_admin_section])
                   if mark_admin_section == "Settings & Uploads":
                       # --- GLOBAL 4-MARK CONTROLS ---
     # Global evaluation settings: choose the active review and open/close guide entry.

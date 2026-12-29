@@ -416,3 +416,16 @@ dictionary as needed. Arbitrary spelling errors outside the dictionary
 are not guaranteed to be corrected. Students can edit the input and preview
 again before confirming. Old database records and legacy imports are not
 rewritten. No database schema changes are required.
+
+## Admin User Manual and Contextual Help
+The existing Admin Dashboard > Help Menu now contains a complete operating
+manual and an offline text download (SCORE_Admin_User_Manual.txt). Use
+"When and How to Use" expandable guidance in each relevant admin workspace.
+The original file-format help remains available. Guide changes, previous
+imports, Review 2 exceptions, mark correction and both reset scopes are
+explained with the current limitations and safety checks. Documentation is
+shared in admin_help.py; it does not change database, guide-change, scheduler
+or marks-entry behavior. No database migration is required.
+Offline checks: 55 focused tests pass, with unchanged historical 73-test
+suite results (2 pre-existing failures and 11 pre-existing errors).
+Live Streamlit display and database workflows were not tested.

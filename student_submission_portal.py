@@ -8,6 +8,7 @@ import db
 import submission_backend as sb
 import guide_selection_backend as guide_db
 import admin_auth
+from admin_help import render_context
 import portal_cache as pc
 from portal_performance import measure
 from project_title_format import standardize_project_title
@@ -114,6 +115,7 @@ def _show_abstract(reg, credential=None, admin=False):
                            mime="application/pdf",key=key+"_download")
 
 def _controls():
+    render_context("submissions")
     if st.button("Prepare Student Submission File",key="adm_prepare_student_submissions",type="primary"):
         st.session_state.pop("admin_submission_export",None)
         with st.spinner("Preparing student submission file..."),measure("student submission export"):
@@ -129,6 +131,7 @@ def _controls():
     if st.button("Stop Accepting Submissions" if portal_currently_open else "Re-Open Submissions",key="adm_toggle_submissions"):
         set_portal_open(not portal_currently_open,admin_auth.actor()); st.rerun()
     st.subheader("Guide Change Request Control")
+    render_context("guide_changes")
     enabled=pc.guide_change_enabled()
     st.write(f"**Guide Change Requests:** {'ENABLED' if enabled else 'DISABLED'}")
     st.caption("Disabling new requests does not prevent decisions on existing requests.")
@@ -138,6 +141,7 @@ def _controls():
 
 def _legacy_import():
     st.subheader("Import previous submission records (one time)")
+    render_context("legacy_import")
     st.info("Before opening the Supabase-only portal, import an offline Excel or CSV export of prior submissions, if any. Upload faculty and student masters first. Existing database submissions and approved mappings are not overwritten.")
     uploaded=st.file_uploader("Previous submission export",type=["xlsx","csv"],key="adm_legacy_file")
     st.caption("Required: the eight Student Submission File columns. Abstract_Link is optional; old PDF links are retained but PDFs are not automatically copied.")
@@ -168,11 +172,13 @@ def _admin():
     if workspace=="Control & Export":
         _controls()
     elif workspace=="Guide Assignment Audit":
+        render_context("guide_audit")
         from guide_selection_portal import render_assignment_audit
         render_assignment_audit()
     elif workspace=="Import Previous Submissions":
         _legacy_import()
     else:
+        render_context("progress")
         # Read the approved mapping fresh, not old registration data.
         sub_df=sb.read_submissions()
         summary,pending=build_programme_analytics(list(PROGRAMME_CODES),sub_df)
