@@ -10,6 +10,7 @@ import submission_backend as sb
 import guide_selection_backend as guide_db
 import admin_auth
 from admin_help import render_context
+from input_templates import download_excel_template
 import portal_cache as pc
 from portal_performance import measure
 from project_title_format import standardize_project_title
@@ -145,6 +146,7 @@ def _legacy_import():
     st.subheader("Import previous submission records (one time)")
     render_context("legacy_import")
     st.info("Before opening the Supabase-only portal, import an offline Excel or CSV export of prior submissions, if any. Upload faculty and student masters first. Existing database submissions and approved mappings are not overwritten.")
+    download_excel_template("submission", "legacy_submission")
     uploaded=st.file_uploader("Previous submission export",type=["xlsx","csv"],key="adm_legacy_file")
     st.caption("Required: the eight Student Submission File columns. Abstract_Link is optional; old PDF links are retained but PDFs are not automatically copied.")
 

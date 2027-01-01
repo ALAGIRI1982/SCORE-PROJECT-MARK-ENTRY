@@ -189,7 +189,7 @@ class ImportUIProgressTests(unittest.TestCase):
         def measure(_):
             yield
         self.fn=load_function("student_submission_portal.py","_legacy_import",{
-            "st":self.st,"render_context":Mock(),"sha256":sha256,"time":time,
+            "st":self.st,"render_context":Mock(),"download_excel_template":Mock(),"sha256":sha256,"time":time,
             "admin_auth":Mock(),"sb":self.sb,"pc":self.pc,
             "get_submissions_df":Mock(),"measure":measure,
         })

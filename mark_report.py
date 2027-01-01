@@ -26,6 +26,7 @@ import streamlit as st
 import db
 import admin_auth
 from admin_help import render_context
+from input_templates import download_excel_template, REVIEW2_WORKBOOK_NOTE
 from portal_navigation import MARK_LABELS, mark_tasks
 from faculty_scheduler_input import faculty_scheduler_excel
 import guide_selection_backend as guide_db
@@ -287,6 +288,10 @@ def _render_review_scheduler():
     exam_title = st.text_input('Exam title', value=mode, key=f'adm_review_title_{stage_key}')
     c1, c2 = st.columns(2)
     with c1:
+        if mode == 'Review-1':
+            download_excel_template('submission', f'review_sub_{stage_key}')
+        else:
+            st.info(REVIEW2_WORKBOOK_NOTE)
         sub = st.file_uploader('Student submission Excel/CSV' if mode == 'Review-1' else 'Review-1 Allocation Workbook (.xlsx)', type=['xlsx','xls','csv'], key=f'adm_review_sub_{stage_key}')
         fac = None
         use_saved_faculty = False
@@ -299,10 +304,13 @@ def _render_review_scheduler():
             if use_saved_faculty:
                 st.caption('All active faculty in Master Data will be used. Use a separate file only for a restricted scheduling list.')
             else:
+                download_excel_template('faculty', f'review_fac_{stage_key}')
                 fac = st.file_uploader('Faculty Excel/CSV', type=['xlsx','xls','csv'], key=f'adm_review_fac_{stage_key}')
         logo = st.file_uploader('Institution logo (PNG/JPG) — shared by Review 1 & Review 2', type=['png','jpg','jpeg'], key='adm_review_logo_shared')
     with c2:
+        download_excel_template('review_rooms', f'review_rooms_{stage_key}')
         rooms = st.file_uploader('Room list (Excel/CSV/TXT)', type=['xlsx','xls','csv','txt'], key=f'adm_review_rooms_{stage_key}')
+        download_excel_template('review_schedule', f'review_schedule_{stage_key}')
         schedule = st.file_uploader('Programme review schedule (Excel/CSV)', type=['xlsx','xls','csv'], key=f'adm_review_schedule_{stage_key}')
     st.caption('Review 1 uses the saved Faculty List or a separate scheduling list. Review 2 reuses the Review 1 allocation workbook. Both require the logo, rooms and programme schedule.')
     if st.button('⚙️ Generate Review Schedule', type='primary', use_container_width=True, key='adm_generate_review'):
@@ -373,11 +381,15 @@ def _render_fat_scheduler():
     exam_title = st.text_input('Exam title', value='FAT', key='adm_fat_title')
     c1, c2 = st.columns(2)
     with c1:
+        download_excel_template('submission', 'fat_sub')
         sub = st.file_uploader('Student submission Excel/CSV', type=['xlsx','xls','csv'], key='adm_fat_sub')
+        download_excel_template('fat_faculty', 'fat_fac')
         fac = st.file_uploader('FAT Faculty Excel (External & Internal sheets)', type=['xlsx','xls','csv'], key='adm_fat_fac')
         logo = st.file_uploader('Institution logo (PNG/JPG)', type=['png','jpg','jpeg'], key='adm_fat_logo')
     with c2:
+        download_excel_template('fat_rooms', 'fat_rooms')
         rooms = st.file_uploader('Room list (Excel/CSV/TXT)', type=['xlsx','xls','csv','txt'], key='adm_fat_rooms')
+        download_excel_template('fat_schedule', 'fat_schedule')
         schedule = st.file_uploader('FAT programme schedule (Excel/CSV)', type=['xlsx','xls','csv'], key='adm_fat_schedule')
     st.caption('Upload all five inputs. The external-examiner availability check is performed before allocation, as in the original FAT scheduler.')
     if st.button('🔎 Run FAT Pre-Allocation Check', key='adm_fat_precheck', use_container_width=True):
@@ -3256,6 +3268,7 @@ if tab_admin is not None:
                       with u_col1:
                           pdf_file = st.file_uploader("1. Upload Panel Schedule PDF (Optional if only updating criteria)", type=["pdf"])
                       with u_col2:
+                          download_excel_template("criteria", "evaluation_criteria")
                           crit_file = st.file_uploader(
                               f"2. Upload Criteria Excel for {active_review_global} & Guide ('In-House', 'Off-Campus Internship', 'Guide')",
                               type=["xlsx", "xls"],

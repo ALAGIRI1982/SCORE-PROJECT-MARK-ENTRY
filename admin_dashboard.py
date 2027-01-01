@@ -7,6 +7,7 @@ import streamlit as st
 
 import admin_auth
 from admin_help import render_context, render_manual
+from input_templates import download_excel_template, render_all_excel_templates
 from file_contracts import FILE_FORMATS, SUBMISSION_COLUMNS
 from portal_navigation import ADMIN_TASKS, TASK_LABELS, initial_admin_section
 
@@ -29,6 +30,7 @@ def render_master_uploads():
                 st.caption("Upload all faculty once. Guides use this same list; Review 1 can reuse it for panel scheduling. ERP ID must be numeric; rank is stored as supplied.")
             else:
                 st.caption("Register_Number and Student_Name are required. DOB may be blank or omitted.")
+            download_excel_template(key, f"master_{key}")
             uploaded = st.file_uploader(label, type=["xlsx", "csv"], key=f"adm_master_{key}",
                                         label_visibility="collapsed")
             if st.button(f"Save {label}", type="primary", key=f"adm_save_{key}", disabled=uploaded is None):
@@ -43,6 +45,7 @@ def render_master_uploads():
 
 def render_help():
     admin_auth.require_admin()
+    render_all_excel_templates()
     render_manual()
     st.subheader("Help Menu — Input file formats")
     st.table(pd.DataFrame([
