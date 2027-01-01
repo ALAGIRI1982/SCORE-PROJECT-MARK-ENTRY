@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from hmac import compare_digest, new as hmac_new
 import secrets
+import json
 from threading import Lock
 from urllib.parse import urlsplit
 import pandas as pd
@@ -245,11 +246,12 @@ def read_submissions():
             LEFT JOIN public.guides g ON g.guide_erp=COALESCE(gs.guide_erp,p.original_guide_erp) ORDER BY p.reg_no"""),conn)
 
 def import_legacy_submissions(data,filename,actor,progress=None):
-    """Atomic legacy import. Optional progress reports are provisional until commit.
+    """Validate the entire file, then bulk-insert inside one atomic transaction.
 
-    progress(stage, processed, total, pending_imports, skipped) is called during
-    preparation and processing; returning from this function confirms commit.
-    Existing projects/mappings are never overwritten.
+    No individual student triggers a database round trip. Previous submissions
+    are skipped; prior guide mappings are preserved. The roster lock and live
+    registration guard are retained. All pending writes commit together or roll
+    back together. Progress counts are provisional until this function returns.
     """
     def notify(stage, processed=0, total=0, pending=0, skipped=0):
         if progress is not None:
@@ -259,7 +261,8 @@ def import_legacy_submissions(data,filename,actor,progress=None):
     frame=select_columns(read_master_file(data,filename),(*SUBMISSION_COLUMNS,"Abstract_Link"),
         optional=("Abstract_Link",))
     frame=validate_rows(frame,"Register_Number","Student_Name",db.norm_reg_no)
-    total=len(frame)
+    rows=frame.to_dict("records")
+    total=len(rows)
     notify("checking", total=total)
     ensure_schema()
     imported=0
@@ -269,34 +272,96 @@ def import_legacy_submissions(data,filename,actor,progress=None):
         setting=conn.execute(text("SELECT value FROM public.app_settings WHERE key=:k FOR SHARE"),{"k":PORTAL_KEY}).first()
         if not setting or str(setting[0]).lower()!="false":
             raise ValueError("Close new submissions before importing previous records.")
+        # Keep the existing ERP migration guard.
         guide_keys=db.existing_guide_erp_keys(conn)
-        notify("processing", total=total)
-        for processed,row in enumerate(frame.to_dict("records"), start=1):
+        reg_ids=json.dumps([r["Register_Number"] for r in rows])
+        existing=set(conn.execute(text("""
+            SELECT reg_no FROM public.project_submissions
+            WHERE reg_no IN (SELECT jsonb_array_elements_text(CAST(:ids AS jsonb)))
+        """),{"ids":reg_ids}).scalars().all())
+        skipped=len(existing)
+        new_rows=[r for r in rows if r["Register_Number"] not in existing]
+
+        # Lock only the matching student master entries and use their saved
+        # names. Preserve the same eligibility/existence rule as the old import.
+        if new_rows:
+            student_ids=json.dumps([r["Register_Number"] for r in new_rows])
+            students=dict(conn.execute(text("""
+                SELECT reg_no,student_name FROM public.master_students
+                WHERE reg_no IN (SELECT jsonb_array_elements_text(CAST(:ids AS jsonb)))
+                ORDER BY reg_no FOR UPDATE
+            """),{"ids":student_ids}).all())
+            # Cache each unique ERP resolution rather than scanning the faculty
+            # key list for every student.
+            erp_cache={}
+            for row in new_rows:
+                raw=row["Guide_ERP_ID"]
+                if raw not in erp_cache:
+                    try:
+                        erp_cache[raw]=resolve_erp_key(raw,guide_keys)
+                    except ValueError as exc:
+                        raise ValueError(f"{row['Register_Number']}: {exc}. No changes saved.") from exc
+            guide_ids=json.dumps(sorted(set(erp_cache.values())))
+            guides=dict(conn.execute(text("""
+                SELECT guide_erp,guide_name FROM public.guides
+                WHERE guide_erp IN (SELECT jsonb_array_elements_text(CAST(:ids AS jsonb)))
+                ORDER BY guide_erp FOR SHARE
+            """),{"ids":guide_ids}).all())
+        else:
+            students={}
+            guides={}
+            erp_cache={}
+
+        # Complete field and master validation BEFORE the first write. The
+        # existing transaction still protects against database-side failures.
+        payload=[]
+        notify("validating",0,total,0,skipped)
+        for processed,row in enumerate(rows,start=1):
             reg=row["Register_Number"]
-            if conn.execute(text("SELECT 1 FROM public.project_submissions WHERE reg_no=:reg"),{"reg":reg}).first():
-                skipped+=1
-                notify("processing",processed,total,imported,skipped)
-                continue
-            erp=resolve_erp_key(row["Guide_ERP_ID"], guide_keys)
-            student=conn.execute(text("SELECT student_name FROM public.master_students WHERE reg_no=:reg FOR UPDATE"),{"reg":reg}).first()
-            guide=conn.execute(text("SELECT guide_name FROM public.guides WHERE guide_erp=:erp"),{"erp":erp}).first()
-            if not student or not guide:
-                raise ValueError(f"Missing student or original faculty master record for {reg}. Import masters first. No changes saved.")
-            if not row["Project_Title"] or not row["Domain"] or not row["Project Type"]:
-                raise ValueError(f"Incomplete legacy project record for {reg}. No changes saved.")
-            prog=known_programme(reg) or row["Programme"]
-            link=row["Abstract_Link"]
-            if link and (urlsplit(link).scheme!="https" or not urlsplit(link).netloc):
-                raise ValueError(f"Invalid legacy abstract link for {reg}. No changes saved.")
-            conn.execute(text("""INSERT INTO public.guide_selections(student_reg_no,guide_erp)
-                VALUES (:reg,:erp) ON CONFLICT(student_reg_no) DO NOTHING"""),{"reg":reg,"erp":erp})
-            conn.execute(text("""INSERT INTO public.project_submissions(reg_no,programme,student_name,project_title,domain,project_type,
-                original_guide_erp,original_guide_name,legacy_abstract_link)
-                VALUES (:reg,:programme,:name,:title,:domain,:ptype,:erp,:guide,:link)"""),
-                {"reg":reg,"programme":prog,"name":student[0],"title":row["Project_Title"],"domain":row["Domain"],
-                 "ptype":row["Project Type"],"erp":erp,"guide":guide[0],"link":link})
-            imported+=1
-            notify("processing",processed,total,imported,skipped)
+            if reg not in existing:
+                erp=erp_cache[row["Guide_ERP_ID"]]
+                if reg not in students or erp not in guides:
+                    raise ValueError(f"Missing student or original faculty master record for {reg}. Import masters first. No changes saved.")
+                if not row["Project_Title"] or not row["Domain"] or not row["Project Type"]:
+                    raise ValueError(f"Incomplete legacy project record for {reg}. No changes saved.")
+                prog=known_programme(reg) or row["Programme"]
+                link=row["Abstract_Link"]
+                if link and (urlsplit(link).scheme!="https" or not urlsplit(link).netloc):
+                    raise ValueError(f"Invalid legacy abstract link for {reg}. No changes saved.")
+                payload.append({"reg_no":reg,"programme":prog,"name":students[reg],
+                                "title":row["Project_Title"],"domain":row["Domain"],
+                                "ptype":row["Project Type"],"erp":erp,
+                                "guide":guides[erp],"link":link})
+            # Progress updates in local validation need not be sent for every
+            # row. Counts here represent validation, not committed inserts.
+            if processed==total or processed%100==0:
+                notify("validating",processed,total,len(payload),skipped)
+
+        # Bound each JSON parameter to 500 rows. PostgreSQL executes two
+        # set-based INSERTs per batch instead of five statements per student.
+        # Bind all values as data, including titles containing quotes.
+        notify("writing",skipped,total,0,skipped)
+        batch_size=500
+        for offset in range(0,len(payload),batch_size):
+            batch=payload[offset:offset+batch_size]
+            params={"rows":json.dumps(batch,ensure_ascii=False)}
+            conn.execute(text("""
+                INSERT INTO public.guide_selections(student_reg_no,guide_erp)
+                SELECT r.reg_no,r.erp FROM jsonb_to_recordset(CAST(:rows AS jsonb))
+                    AS r(reg_no text,erp text)
+                ON CONFLICT(student_reg_no) DO NOTHING
+            """),params)
+            conn.execute(text("""
+                INSERT INTO public.project_submissions(reg_no,programme,student_name,project_title,domain,project_type,
+                    original_guide_erp,original_guide_name,legacy_abstract_link)
+                SELECT r.reg_no,r.programme,r.name,r.title,r.domain,r.ptype,r.erp,r.guide,r.link
+                FROM jsonb_to_recordset(CAST(:rows AS jsonb))
+                    AS r(reg_no text,programme text,name text,title text,domain text,
+                         ptype text,erp text,guide text,link text)
+            """),params)
+            imported+=len(batch)
+            notify("writing",imported+skipped,total,imported,skipped)
+
         _audit(conn,actor,"LEGACY_PROJECTS_IMPORTED")
         notify("committing",total,total,imported,skipped)
     return imported,skipped

@@ -172,8 +172,10 @@ def _legacy_import():
 
         def on_progress(stage,processed,total,pending,skipped):
             # Keep the true row counts even when limiting UI updates.
-            percent=0 if stage=="reading" else 5 if stage=="checking" else (
-                98 if stage=="committing" else 5+int(90*processed/max(total,1)))
+            fraction=processed/max(total,1)
+            percent={"reading":0,"checking":5,"validating":5+int(50*fraction),
+                     "writing":55+int(40*fraction),"committing":98}.get(
+                         stage,5+int(90*fraction))
             report.update(stage=stage,processed=processed,total=total,
                           pending=pending,skipped=skipped,percent=percent)
             now=time.monotonic()
@@ -184,10 +186,15 @@ def _legacy_import():
             labels={"reading":"Reading and validating the Excel file",
                     "checking":"Checking database and master records",
                     "processing":"Checking and preparing student records",
+                    "validating":"Validating file against student and faculty masters",
+                    "writing":"Saving validated records in batches",
                     "committing":"Finalizing database transaction"}
             status.info("IMPORT IN PROGRESS — "+labels.get(stage,stage)+"…")
-            bar.progress(percent,text=f"{processed:,} / {total:,} records processed" if total else labels.get(stage,stage))
-            details.caption(f"Pending inserts: {pending:,} | Already registered: {skipped:,}. "
+            stage_count={"validating":"validated","writing":"prepared for commit",
+                         "committing":"ready for commit"}.get(stage,"processed")
+            bar.progress(percent,text=f"{processed:,} / {total:,} records {stage_count}" if total else labels.get(stage,stage))
+            count_label="Validated new rows" if stage=="validating" else "Pending inserts"
+            details.caption(f"{count_label}: {pending:,} | Already registered: {skipped:,}. "
                             "Counts are provisional until the database confirms completion.")
 
         try:

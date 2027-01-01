@@ -1,5 +1,6 @@
 """Offline regression tests for observable, atomic legacy import."""
 import ast
+import json
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -44,6 +45,10 @@ class ImportBackendProgressTests(unittest.TestCase):
         self.db=db
         self.missing=False
         self.open=False
+        self.skip_second=True
+        self.skip_all=False
+        self.fail_second_batch=False
+        self.batch_calls=0
         self.fn=load_function("submission_backend.py","import_legacy_submissions",{
             "read_master_file":lambda *_:self.rows,
             "select_columns":lambda frame,*_,**__:frame,
@@ -51,7 +56,7 @@ class ImportBackendProgressTests(unittest.TestCase):
             "SUBMISSION_COLUMNS":SUBMISSION_COLUMNS,
             "db":db,"ensure_schema":Mock(),"text":lambda sql:sql,"PORTAL_KEY":"IMPORT",
             "resolve_erp_key":lambda *args:"123",
-            "known_programme":lambda reg:"BCA","urlsplit":urlsplit,"_audit":Mock(),
+            "known_programme":lambda reg:"BCA","urlsplit":urlsplit,"_audit":Mock(),"json":json,
         })
 
     @contextmanager
@@ -66,17 +71,28 @@ class ImportBackendProgressTests(unittest.TestCase):
 
     def execute(self,sql,params):
         self.calls.append((sql,params))
-        value=None
-        if "SELECT value" in sql:
-            value=("true" if self.open else "false",)
-        elif "SELECT 1 FROM public.project_submissions" in sql:
-            value=(1,) if params["reg"]=="24BCA0002" and not self.missing else None
-        elif "SELECT student_name" in sql:
-            value=None if self.missing and params["reg"]=="24BCA0002" else ("Student",)
-        elif "SELECT guide_name" in sql:
-            value=("Guide",)
         result=Mock()
-        result.first.return_value=value
+        result.first.return_value=None
+        result.all.return_value=[]
+        result.scalars.return_value.all.return_value=[]
+        if "SELECT value" in sql:
+            result.first.return_value=("true" if self.open else "false",)
+        elif "SELECT reg_no FROM public.project_submissions" in sql:
+            ids=json.loads(params["ids"])
+            if self.skip_all:
+                result.scalars.return_value.all.return_value=ids
+            elif self.skip_second and not self.missing:
+                result.scalars.return_value.all.return_value=[r for r in ids if r=="24BCA0002"]
+        elif "SELECT reg_no,student_name" in sql:
+            ids=json.loads(params["ids"])
+            result.all.return_value=[(r,"Student") for r in ids if not (self.missing and r=="24BCA0002")]
+        elif "SELECT guide_erp,guide_name" in sql:
+            ids=json.loads(params["ids"])
+            result.all.return_value=[(r,"Guide") for r in ids]
+        elif "INSERT INTO public.project_submissions" in sql:
+            self.batch_calls+=1
+            if self.fail_second_batch and self.batch_calls==2:
+                raise RuntimeError("Simulated second batch database failure")
         return result
 
     def progress(self,*event):
@@ -88,8 +104,9 @@ class ImportBackendProgressTests(unittest.TestCase):
         self.assertEqual(result,(1,1))
         self.assertTrue(self.committed)
         self.assertEqual(self.events,[
-            ("reading",0,0,0,0),("checking",0,2,0,0),("processing",0,2,0,0),
-            ("processing",1,2,1,0),("processing",2,2,1,1),("committing",2,2,1,1)])
+            ("reading",0,0,0,0),("checking",0,2,0,0),("validating",0,2,0,1),
+            ("validating",2,2,1,1),("writing",1,2,0,1),("writing",2,2,1,1),
+            ("committing",2,2,1,1)])
         self.db._lock_roster.assert_called_once_with(self.conn,exclusive=True)
         self.assertEqual(sum("INSERT INTO public.project_submissions" in s for s,_ in self.calls),1)
 
@@ -103,7 +120,9 @@ class ImportBackendProgressTests(unittest.TestCase):
         self.assertTrue(self.rolled_back)
         self.assertFalse(self.committed)
         self.assertNotIn("committing",[e[0] for e in self.events])
-        self.assertIn(("processing",1,2,1,0),self.events)
+        # The entire input is checked before either of the INSERTs; even a
+        # later invalid row must leave the transaction with no project writes.
+        self.assertFalse(any("INSERT INTO" in sql for sql,_ in self.calls))
 
     def test_open_registration_blocks_import(self):
         self.open=True
@@ -112,6 +131,47 @@ class ImportBackendProgressTests(unittest.TestCase):
         self.assertTrue(self.rolled_back)
         self.assertFalse(any("INSERT INTO" in s for s,_ in self.calls))
 
+
+    def set_large_file(self,count=1800):
+        self.skip_second=False
+        self.rows=pd.DataFrame([
+            dict(zip((*SUBMISSION_COLUMNS,"Abstract_Link"),
+                     ["BCA",f"24BCA{i:04d}","Input Name","Guide's Title – AI","AI","Guide","In-House","00123",""]))
+            for i in range(1,count+1)
+        ])
+
+    def test_1800_rows_use_four_batched_inserts_per_table(self):
+        self.set_large_file()
+        result=self.fn(b"x","sample.xlsx","admin",progress=self.progress)
+        self.assertEqual(result,(1800,0))
+        self.assertTrue(self.committed)
+        projects=[params for sql,params in self.calls if "INSERT INTO public.project_submissions" in sql]
+        guide_selections=[(sql,params) for sql,params in self.calls if "INSERT INTO public.guide_selections" in sql]
+        self.assertEqual(len(projects),4)
+        self.assertEqual(len(guide_selections),4)
+        self.assertEqual([len(json.loads(x["rows"])) for x in projects],[500,500,500,300])
+        self.assertEqual(sum(len(json.loads(x["rows"])) for x in projects),1800)
+        self.assertEqual(len(self.calls),12) # four reads and eight writes; lock/ERP/audit are mocks
+        self.assertTrue(all("ON CONFLICT(student_reg_no) DO NOTHING" in sql for sql,_ in guide_selections))
+        records=json.loads(projects[0]["rows"])
+        self.assertEqual(records[0]["title"],"Guide's Title – AI")
+        self.assertEqual(records[0]["name"],"Student") # master name, not input
+        self.assertEqual(self.events[-1],("committing",1800,1800,1800,0))
+
+    def test_all_duplicates_are_skipped_without_insertion(self):
+        self.skip_all=True
+        self.assertEqual(self.fn(b"x","sample.xlsx","admin",progress=self.progress),(0,2))
+        self.assertTrue(self.committed)
+        self.assertFalse(any("INSERT INTO" in sql for sql,_ in self.calls))
+
+    def test_failed_second_batch_rolls_back(self):
+        self.set_large_file(600)
+        self.fail_second_batch=True
+        with self.assertRaisesRegex(RuntimeError,"second batch"):
+            self.fn(b"x","sample.xlsx","admin",progress=self.progress)
+        self.assertTrue(self.rolled_back)
+        self.assertFalse(self.committed)
+        self.assertNotIn("committing",[e[0] for e in self.events])
 
 class ImportUIProgressTests(unittest.TestCase):
     def setUp(self):
@@ -146,7 +206,9 @@ class ImportUIProgressTests(unittest.TestCase):
         def simulate(*args,progress):
             self.assertIn("STARTED",self.status.info.call_args.args[0])
             progress("checking",0,2,0,0)
-            progress("processing",1,2,1,0)
+            progress("validating",2,2,1,1)
+            progress("writing",1,2,0,1)
+            progress("writing",2,2,1,1)
             progress("committing",2,2,1,1)
             self.assertNotEqual(self.bar.progress.call_args.args[0],100)
             return 1,1
