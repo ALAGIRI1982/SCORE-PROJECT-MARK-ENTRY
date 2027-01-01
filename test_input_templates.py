@@ -20,7 +20,7 @@ from file_contracts import (
     read_master_file, select_columns, validate_rows,
 )
 from erp_ids import require_numeric_erp
-from input_templates import TEMPLATES, excel_template_bytes, render_all_excel_templates
+from input_templates import TEMPLATES, SAMPLE_ROWS, SAMPLE_ROW_NOTICE, excel_template_bytes, render_all_excel_templates
 
 ROOT = Path(__file__).resolve().parent
 
@@ -36,6 +36,8 @@ def functions_from(filename, names, **env):
 
 def filled(template_id, rows_by_sheet):
     workbook = load_workbook(BytesIO(excel_template_bytes(template_id)))
+    for sheet in workbook:
+        sheet.delete_rows(2)  # simulate replacing the example with actual data
     for sheet, rows in rows_by_sheet.items():
         for row in rows:
             workbook[sheet].append(row)
@@ -47,7 +49,7 @@ def filled(template_id, rows_by_sheet):
 
 
 class InputTemplateTests(unittest.TestCase):
-    def test_nine_blank_workbooks_with_exact_sheets_and_headers(self):
+    def test_nine_workbooks_with_exact_sheets_headers_and_one_sample(self):
         self.assertEqual(len(TEMPLATES), 9)
         for template_id, (_, filename, sheets, _) in TEMPLATES.items():
             with self.subTest(template=template_id):
@@ -56,7 +58,13 @@ class InputTemplateTests(unittest.TestCase):
                 self.assertEqual(workbook.sheetnames, [name for name, _ in sheets])
                 for name, headers in sheets:
                     sheet = workbook[name]
-                    self.assertEqual(list(sheet.values), [headers])
+                    self.assertEqual(sheet.max_row, 2)
+                    self.assertEqual(tuple(c.value for c in sheet[1]), headers)
+                    self.assertEqual(len(SAMPLE_ROWS[template_id][name]), len(headers))
+                    self.assertTrue(any(c.value is not None for c in sheet[2]))
+                    self.assertTrue(all(c.fill.fgColor.rgb == "00FFF2CC" for c in sheet[2]))
+                    self.assertEqual(sheet["A2"].comment.text, SAMPLE_ROW_NOTICE)
+                    self.assertEqual(len(pd.read_excel(BytesIO(excel_template_bytes(template_id)), sheet_name=name)), 1)
                     self.assertEqual(sheet.freeze_panes, "A2")
                     self.assertEqual(list(pd.read_excel(BytesIO(excel_template_bytes(template_id)), sheet_name=name).columns), list(headers))
                 workbook.close()
@@ -65,6 +73,8 @@ class InputTemplateTests(unittest.TestCase):
         sheet = load_workbook(BytesIO(excel_template_bytes("faculty"))).active
         self.assertEqual(sheet.column_dimensions["B"].number_format, "@")
         self.assertEqual(sheet.column_dimensions["D"].number_format, "@")
+        self.assertEqual(sheet["B2"].number_format, "@")
+        self.assertEqual(sheet["D2"].number_format, "@")
         student = load_workbook(BytesIO(excel_template_bytes("student"))).active
         self.assertEqual(student.column_dimensions["A"].number_format, "@")
         self.assertIn("Optional", student["C1"].comment.text)
@@ -151,6 +161,7 @@ class InputTemplateTests(unittest.TestCase):
         self.assertTrue(all(c.kwargs["data"].startswith(b"PK") for c in calls))
         self.assertTrue(all(c.kwargs["on_click"] == "ignore" for c in calls))
         stub.info.assert_called_once()
+        self.assertEqual(sum(SAMPLE_ROW_NOTICE in str(call.args[0]) for call in stub.caption.call_args_list), 9)
 
     def test_every_excel_upload_is_covered(self):
         expected = {
