@@ -67,6 +67,7 @@ authenticated student accounts/OTP before public deployment.
 The existing duplicate guard, OTP attempt limits, and admin lockout are
 process-local. Shared enforcement is needed for multi-instance deployment.
 
-The legacy selection_config table is retained for compatibility; its prior
-window/deadline values no longer govern the workflow. No new schema changes
-are required beyond the previously deployed unified-admin migration.
+The old selection_config table is no longer created or read by the current portal.
+Existing installations can archive and remove it after deploying this version,
+checking its data and dependencies, and taking a database backup. Current
+registration controls continue to use app_settings.

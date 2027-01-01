@@ -6,9 +6,9 @@ Handles:
 - Audit logging compatible with live audit_log columns (including event_type)
 - Run/cycle management & settings
 - Master Guides & Master Students upserts
-- Student intake staging, approval, and commit to students
+- Current student roster and panel allocation
 - Verified Excel export & SHA-256 hash binding (Excel & PDF)
-- Panel & Guide mark upserts with AB (NULL marks) and lock enforcement
+- Review-aware panel and guide mark details with AB and lock enforcement
 """
 
 from __future__ import annotations
@@ -153,21 +153,6 @@ def _apply_base_schema() -> None:
         """,
         "ALTER TABLE public.master_students ADD COLUMN IF NOT EXISTS dob TEXT NOT NULL DEFAULT ''",
         """
-        CREATE TABLE IF NOT EXISTS public.student_intake_staging (
-            id BIGSERIAL PRIMARY KEY,
-            run_id TEXT NOT NULL,
-            reg_no TEXT NOT NULL,
-            project_type TEXT NOT NULL DEFAULT 'CAPSTONE',
-            project_title TEXT NOT NULL DEFAULT '',
-            guide_erp TEXT NOT NULL DEFAULT '',
-            validation_status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
-            validation_notes TEXT NOT NULL DEFAULT '',
-            submitted_by_reg_no TEXT NOT NULL DEFAULT '',
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )
-        """,
-        """
         CREATE TABLE IF NOT EXISTS public.students (
             id BIGSERIAL PRIMARY KEY,
             run_id TEXT NOT NULL,
@@ -195,34 +180,6 @@ def _apply_base_schema() -> None:
             slot TEXT NOT NULL DEFAULT '',
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY (run_id, panel_no)
-        )
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS public.panel_marks (
-            run_id TEXT NOT NULL,
-            panel_no TEXT NOT NULL,
-            reg_no TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'PRESENT',
-            total_marks DOUBLE PRECISION NULL,
-            remarks TEXT NOT NULL DEFAULT '',
-            entered_by TEXT NOT NULL DEFAULT '',
-            locked BOOLEAN NOT NULL DEFAULT FALSE,
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            PRIMARY KEY (run_id, reg_no)
-        )
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS public.guide_marks (
-            run_id TEXT NOT NULL,
-            guide_erp TEXT NOT NULL,
-            reg_no TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'PRESENT',
-            total_marks DOUBLE PRECISION NULL,
-            remarks TEXT NOT NULL DEFAULT '',
-            entered_by TEXT NOT NULL DEFAULT '',
-            locked BOOLEAN NOT NULL DEFAULT FALSE,
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            PRIMARY KEY (run_id, reg_no)
         )
         """,
         """
@@ -254,8 +211,6 @@ def _apply_base_schema() -> None:
         "CREATE INDEX IF NOT EXISTS idx_audit_log_run_id ON public.audit_log (run_id, created_at DESC)",
         "ALTER TABLE public.students ADD COLUMN IF NOT EXISTS eligibility_override BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE public.students ADD COLUMN IF NOT EXISTS override_reason TEXT NOT NULL DEFAULT ''",
-        "ALTER TABLE public.panel_marks ALTER COLUMN total_marks DROP NOT NULL",
-        "ALTER TABLE public.guide_marks ALTER COLUMN total_marks DROP NOT NULL",
     ]
     with eng.begin() as conn:
         for stmt in stmts:
@@ -493,169 +448,6 @@ def lookup_master_student(reg_no: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def submit_student_intake(
-    run_id: str,
-    reg_no: str,
-    project_type: str,
-    project_title: str,
-    guide_erp: str,
-    submitted_by_reg_no: str = "",
-) -> dict[str, str]:
-    reg = norm_reg_no(reg_no)
-    erp = norm_erp(guide_erp)
-    master = lookup_master_student(reg)
-
-    status = "PENDING_APPROVAL"
-    notes = "Matched master_students; awaiting Admin approval."
-    if not reg:
-        status = "HELD_INVALID_REG"
-        notes = "Register number is required."
-    elif not master:
-        status = "HELD_NOT_IN_MASTER"
-        notes = f"{reg} not found in master_students."
-    elif str(master.get("enrollment_status", "")).upper() in {"LEFT", "WITHDRAWN", "INACTIVE", "DEBARRED"}:
-        status = "HELD_ENROLLMENT"
-        notes = f"Enrollment status is {master.get('enrollment_status')}."
-
-    eng = get_engine()
-    with eng.begin() as conn:
-        conn.execute(
-            text(
-                """
-                INSERT INTO public.student_intake_staging (
-                    run_id, reg_no, project_type, project_title, guide_erp,
-                    validation_status, validation_notes, submitted_by_reg_no
-                )
-                VALUES (
-                    :run_id, :reg_no, :project_type, :project_title, :guide_erp,
-                    :status, :notes, :submitted_by
-                )
-                """
-            ),
-            {
-                "run_id": run_id,
-                "reg_no": reg,
-                "project_type": project_type,
-                "project_title": project_title.strip(),
-                "guide_erp": erp,
-                "status": status,
-                "notes": notes,
-                "submitted_by": norm_reg_no(submitted_by_reg_no or reg),
-            },
-        )
-    log_audit(actor=reg or "student", action="INTAKE_SUBMIT", run_id=run_id, reg_no=reg, details={"status": status})
-    return {"validation_status": status, "validation_notes": notes}
-
-
-def read_staging(run_id: str) -> pd.DataFrame:
-    eng = get_engine()
-    with eng.connect() as conn:
-        return pd.read_sql(
-            text(
-                """
-                SELECT id, run_id, reg_no, project_type, project_title, guide_erp,
-                       validation_status, validation_notes, created_at
-                FROM public.student_intake_staging
-                WHERE run_id = :run_id
-                ORDER BY id DESC
-                """
-            ),
-            conn,
-            params={"run_id": run_id},
-        )
-
-
-def set_staging_approval(ids: list[int], status: str, actor: str = "admin") -> int:
-    if not ids:
-        return 0
-    eng = get_engine()
-    with eng.begin() as conn:
-        res = conn.execute(
-            text(
-                """
-                UPDATE public.student_intake_staging
-                SET validation_status = :status, updated_at = NOW()
-                WHERE id = ANY(:ids)
-                """
-            ),
-            {"status": status, "ids": [int(i) for i in ids]},
-        )
-    count = int(res.rowcount or 0)
-    log_audit(actor=actor, action="STAGING_APPROVAL", target_id=status, details={"count": count})
-    return count
-
-
-def commit_approved_staging_to_students(
-    run_id: str,
-    actor: str = "admin",
-    override_reg_nos: list[str] | None = None,
-    override_reason: str = "",
-) -> int:
-    overrides = {norm_reg_no(r) for r in (override_reg_nos or []) if norm_reg_no(r)}
-    staging_df = read_staging(run_id)
-    if staging_df.empty:
-        return 0
-
-    eng = get_engine()
-    committed = 0
-    with eng.begin() as conn:
-        for _, row in staging_df.iterrows():
-            reg = norm_reg_no(row["reg_no"])
-            st_val = str(row["validation_status"])
-            is_override = reg in overrides
-            if st_val != "APPROVED" and not is_override:
-                continue
-
-            m_row = conn.execute(
-                text("SELECT student_name, programme FROM public.master_students WHERE reg_no = :reg"),
-                {"reg": reg},
-            ).mappings().first()
-            name = str(m_row["student_name"]) if m_row else ""
-            prog = str(m_row["programme"]) if m_row else (reg[2:5] if len(reg) >= 5 else "")
-
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO public.students (
-                        run_id, reg_no, student_name, programme, project_type,
-                        project_title, guide_erp, eligibility_override, override_reason, updated_at
-                    )
-                    VALUES (
-                        :run_id, :reg_no, :name, :prog, :ptype,
-                        :ptitle, :gerp, :override, :reason, NOW()
-                    )
-                    -- The live database currently has PRIMARY KEY (reg_no).
-                    -- Target that actual key so this works with the deployed schema.
-                    ON CONFLICT (reg_no) DO UPDATE
-                    SET run_id = EXCLUDED.run_id,
-                        student_name = COALESCE(NULLIF(EXCLUDED.student_name, ''), public.students.student_name),
-                        programme = COALESCE(NULLIF(EXCLUDED.programme, ''), public.students.programme),
-                        project_type = EXCLUDED.project_type,
-                        project_title = EXCLUDED.project_title,
-                        guide_erp = EXCLUDED.guide_erp,
-                        eligibility_override = public.students.eligibility_override OR EXCLUDED.eligibility_override,
-                        override_reason = COALESCE(NULLIF(EXCLUDED.override_reason, ''), public.students.override_reason),
-                        updated_at = NOW()
-                    """
-                ),
-                {
-                    "run_id": run_id,
-                    "reg_no": reg,
-                    "name": name,
-                    "prog": prog,
-                    "ptype": str(row.get("project_type") or "CAPSTONE"),
-                    "ptitle": str(row.get("project_title") or ""),
-                    "gerp": norm_erp(row.get("guide_erp")),
-                    "override": is_override,
-                    "reason": override_reason if is_override else "",
-                },
-            )
-            committed += 1
-
-    log_audit(actor=actor, action="COMMIT_STUDENTS", run_id=run_id, target_id=str(committed))
-    return committed
-
-
 def upsert_panels_df(run_id: str, df: pd.DataFrame, actor: str = "admin") -> int:
     if df is None or df.empty:
         return 0
@@ -721,139 +513,9 @@ def build_verified_excel_bytes(run_id: str) -> bytes:
     return buf.getvalue()
 
 
-def upsert_panel_mark(
-    run_id: str,
-    panel_no: str,
-    reg_no: str,
-    status: str,
-    total_marks: float | None,
-    remarks: str,
-    entered_by: str,
-    lock: bool = False,
-) -> None:
-    reg = norm_reg_no(reg_no)
-    st_norm = "AB" if str(status).upper() == "AB" else "PRESENT"
-    marks_val = None if st_norm == "AB" else total_marks
-    eng = get_engine()
-    with eng.begin() as conn:
-        existing = conn.execute(
-            text("SELECT locked FROM public.panel_marks WHERE run_id = :r AND reg_no = :reg"),
-            {"r": run_id, "reg": reg},
-        ).fetchone()
-        if existing and bool(existing[0]):
-            raise PermissionError(f"Panel mark for {reg} in {run_id} is locked.")
-        conn.execute(
-            text(
-                """
-                INSERT INTO public.panel_marks (
-                    run_id, panel_no, reg_no, status, total_marks, remarks, entered_by, locked, updated_at
-                )
-                VALUES (
-                    :run_id, :panel_no, :reg_no, :status, :marks, :remarks, :entered_by, :locked, NOW()
-                )
-                ON CONFLICT (run_id, reg_no) DO UPDATE
-                SET panel_no = EXCLUDED.panel_no,
-                    status = EXCLUDED.status,
-                    total_marks = EXCLUDED.total_marks,
-                    remarks = EXCLUDED.remarks,
-                    entered_by = EXCLUDED.entered_by,
-                    locked = public.panel_marks.locked OR EXCLUDED.locked,
-                    updated_at = NOW()
-                """
-            ),
-            {
-                "run_id": run_id,
-                "panel_no": panel_no.strip().upper(),
-                "reg_no": reg,
-                "status": st_norm,
-                "marks": marks_val,
-                "remarks": remarks,
-                "entered_by": entered_by,
-                "locked": bool(lock),
-            },
-        )
-    log_audit(actor=entered_by, action="UPSERT_PANEL_MARK", run_id=run_id, panel_no=panel_no, reg_no=reg)
-
-
-def upsert_guide_mark(
-    run_id: str,
-    guide_erp: str,
-    reg_no: str,
-    status: str,
-    total_marks: float | None,
-    remarks: str,
-    entered_by: str,
-    lock: bool = False,
-) -> None:
-    reg = norm_reg_no(reg_no)
-    erp = norm_erp(guide_erp)
-    st_norm = "AB" if str(status).upper() == "AB" else "PRESENT"
-    marks_val = None if st_norm == "AB" else total_marks
-    eng = get_engine()
-    with eng.begin() as conn:
-        existing = conn.execute(
-            text("SELECT locked FROM public.guide_marks WHERE run_id = :r AND reg_no = :reg"),
-            {"r": run_id, "reg": reg},
-        ).fetchone()
-        if existing and bool(existing[0]):
-            raise PermissionError(f"Guide mark for {reg} in {run_id} is locked.")
-        conn.execute(
-            text(
-                """
-                INSERT INTO public.guide_marks (
-                    run_id, guide_erp, reg_no, status, total_marks, remarks, entered_by, locked, updated_at
-                )
-                VALUES (
-                    :run_id, :guide_erp, :reg_no, :status, :marks, :remarks, :entered_by, :locked, NOW()
-                )
-                ON CONFLICT (run_id, reg_no) DO UPDATE
-                SET guide_erp = EXCLUDED.guide_erp,
-                    status = EXCLUDED.status,
-                    total_marks = EXCLUDED.total_marks,
-                    remarks = EXCLUDED.remarks,
-                    entered_by = EXCLUDED.entered_by,
-                    locked = public.guide_marks.locked OR EXCLUDED.locked,
-                    updated_at = NOW()
-                """
-            ),
-            {
-                "run_id": run_id,
-                "guide_erp": erp,
-                "reg_no": reg,
-                "status": st_norm,
-                "marks": marks_val,
-                "remarks": remarks,
-                "entered_by": entered_by,
-                "locked": bool(lock),
-            },
-        )
-    log_audit(actor=entered_by, action="UPSERT_GUIDE_MARK", run_id=run_id, target_id=erp, reg_no=reg)
-
-
-def read_consolidated_summary(run_id: str) -> pd.DataFrame:
-    eng = get_engine()
-    with eng.connect() as conn:
-        return pd.read_sql(
-            text(
-                """
-                SELECT s.reg_no, s.student_name, s.programme, s.panel_no, s.guide_erp,
-                       pm.status AS panel_status, pm.total_marks AS panel_marks, pm.locked AS panel_locked,
-                       gm.status AS guide_status, gm.total_marks AS guide_marks, gm.locked AS guide_locked
-                FROM public.students s
-                LEFT JOIN public.panel_marks pm ON pm.run_id = s.run_id AND pm.reg_no = s.reg_no
-                LEFT JOIN public.guide_marks gm ON gm.run_id = s.run_id AND gm.reg_no = s.reg_no
-                WHERE s.run_id = :run_id
-                ORDER BY s.reg_no
-                """
-            ),
-            conn,
-            params={"run_id": run_id},
-        )
-
 # -----------------------------------------------------------------------------
-# Backward-compatible API used by the existing 4-mark Project Evaluation page.
-# These additions are deliberately additive: existing tables and records remain
-# intact. Legacy rubric detail is stored in dedicated JSONB-backed tables.
+# Review-aware 4-mark Project Evaluation schema and API.
+# Rubric scores are stored in dedicated JSONB-backed detail tables.
 # -----------------------------------------------------------------------------
 
 _COMPAT_SCHEMA_READY = False
@@ -1380,9 +1042,8 @@ def clear_all_marks_and_locks(review_name: str | None = None) -> None:
         if review_name:
             conn.execute(text(f"DELETE FROM public.panel_mark_details WHERE run_id=:r AND {_review_sql('review_name')}=:v"), {"r": run_id, "v": canonical_review_name(review_name)})
             conn.execute(text(f"DELETE FROM public.panel_submissions WHERE run_id=:r AND {_review_sql('review_name')}=:v"), {"r": run_id, "v": canonical_review_name(review_name)})
-            conn.execute(text("DELETE FROM public.panel_marks WHERE run_id=:r"), {"r": run_id})
         else:
-            for table in ("panel_mark_details", "guide_mark_details", "panel_submissions", "guide_submissions", "panel_marks", "guide_marks"):
+            for table in ("panel_mark_details", "guide_mark_details", "panel_submissions", "guide_submissions"):
                 conn.execute(text(f"DELETE FROM public.{table} WHERE run_id=:r"), {"r": run_id})
 
 
@@ -1577,26 +1238,20 @@ def _compat_upsert_mark(record: dict, scores: dict, is_guide: bool,
 
 
 
-# Preserve the newer API signatures before defining compatibility wrappers.
-_original_upsert_panel_mark = upsert_panel_mark
-_original_upsert_guide_mark = upsert_guide_mark
+def upsert_panel_mark(record: dict, scores: dict | None = None,
+                      *, review_name: str | None = None, enforce_live_guard: bool = False) -> None:
+    """Save panel criteria scores to the selected review's current detail table."""
+    _compat_upsert_mark(record, scores or {}, False, review_name,
+                        enforce_live_guard=enforce_live_guard)
 
 
-def upsert_panel_mark(*args, **kwargs):
-    if args and isinstance(args[0], dict):
-        record = args[0]; scores = args[1] if len(args) > 1 else {}
-        _compat_upsert_mark(record, scores, False, kwargs.get("review_name"), enforce_live_guard=kwargs.get("enforce_live_guard", False)); return
-    return _original_upsert_panel_mark(*args, **kwargs)
+def upsert_guide_mark(record: dict, scores: dict | None = None,
+                      *, enforce_live_guard: bool = False) -> None:
+    """Save guide criteria scores to the current guide detail table."""
+    _compat_upsert_mark(record, scores or {}, True,
+                        enforce_live_guard=enforce_live_guard)
 
 
-def upsert_guide_mark(*args, **kwargs):
-    if args and isinstance(args[0], dict):
-        record = args[0]; scores = args[1] if len(args) > 1 else {}
-        _compat_upsert_mark(record, scores, True, enforce_live_guard=kwargs.get("enforce_live_guard", False)); return
-    return _original_upsert_guide_mark(*args, **kwargs)
-
-
-_original_read_consolidated_summary = read_consolidated_summary
 def read_consolidated_summary(run_id: str | None = None) -> pd.DataFrame:
     """Current guide assignment plus historical marks, without rewriting either."""
     _compat_ensure_schema()

@@ -11,17 +11,6 @@ ALTER TABLE public.guides
   ADD COLUMN IF NOT EXISTS mobile_no TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS rank TEXT NOT NULL DEFAULT '';
 
-CREATE TABLE IF NOT EXISTS public.selection_config (
-  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  is_open BOOLEAN NOT NULL DEFAULT FALSE,
-  deadline_ts TIMESTAMPTZ,
-  allow_post_deadline_guide_approval BOOLEAN NOT NULL DEFAULT FALSE,
-  updated_by TEXT NOT NULL DEFAULT '',
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-INSERT INTO public.selection_config (id, is_open)
-VALUES (1, FALSE) ON CONFLICT (id) DO NOTHING;
-
 CREATE TABLE IF NOT EXISTS public.guide_selections (
   student_reg_no TEXT PRIMARY KEY REFERENCES public.master_students(reg_no) ON UPDATE CASCADE,
   guide_erp TEXT NOT NULL REFERENCES public.guides(guide_erp),

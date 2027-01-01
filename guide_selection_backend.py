@@ -40,14 +40,6 @@ def _apply_guide_selection_schema() -> None:
         "ALTER TABLE public.master_students ADD COLUMN IF NOT EXISTS dob TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE public.master_students ADD COLUMN IF NOT EXISTS student_email TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE public.master_students ADD COLUMN IF NOT EXISTS guide_selection_eligible BOOLEAN NOT NULL DEFAULT TRUE",
-        # Legacy configuration retained only for compatibility; no active workflow reads it.
-        """CREATE TABLE IF NOT EXISTS public.selection_config (
-            id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-            is_open BOOLEAN NOT NULL DEFAULT FALSE,
-            deadline_ts TIMESTAMPTZ,
-            allow_post_deadline_guide_approval BOOLEAN NOT NULL DEFAULT FALSE,
-            updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""",
-        "INSERT INTO public.selection_config (id,is_open) VALUES (1,FALSE) ON CONFLICT (id) DO NOTHING",
         """CREATE TABLE IF NOT EXISTS public.guide_selections (
             student_reg_no TEXT PRIMARY KEY REFERENCES public.master_students(reg_no) ON UPDATE CASCADE,
             guide_erp TEXT NOT NULL REFERENCES public.guides(guide_erp),
