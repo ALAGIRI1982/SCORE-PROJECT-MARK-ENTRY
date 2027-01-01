@@ -244,11 +244,23 @@ def read_submissions():
             FROM public.project_submissions p LEFT JOIN public.guide_selections gs ON gs.student_reg_no=p.reg_no
             LEFT JOIN public.guides g ON g.guide_erp=COALESCE(gs.guide_erp,p.original_guide_erp) ORDER BY p.reg_no"""),conn)
 
-def import_legacy_submissions(data,filename,actor):
-    """One-time offline import, never calls Google or overwrites existing projects/mappings."""
+def import_legacy_submissions(data,filename,actor,progress=None):
+    """Atomic legacy import. Optional progress reports are provisional until commit.
+
+    progress(stage, processed, total, pending_imports, skipped) is called during
+    preparation and processing; returning from this function confirms commit.
+    Existing projects/mappings are never overwritten.
+    """
+    def notify(stage, processed=0, total=0, pending=0, skipped=0):
+        if progress is not None:
+            progress(stage, processed, total, pending, skipped)
+
+    notify("reading")
     frame=select_columns(read_master_file(data,filename),(*SUBMISSION_COLUMNS,"Abstract_Link"),
         optional=("Abstract_Link",))
     frame=validate_rows(frame,"Register_Number","Student_Name",db.norm_reg_no)
+    total=len(frame)
+    notify("checking", total=total)
     ensure_schema()
     imported=0
     skipped=0
@@ -258,10 +270,12 @@ def import_legacy_submissions(data,filename,actor):
         if not setting or str(setting[0]).lower()!="false":
             raise ValueError("Close new submissions before importing previous records.")
         guide_keys=db.existing_guide_erp_keys(conn)
-        for row in frame.to_dict("records"):
+        notify("processing", total=total)
+        for processed,row in enumerate(frame.to_dict("records"), start=1):
             reg=row["Register_Number"]
             if conn.execute(text("SELECT 1 FROM public.project_submissions WHERE reg_no=:reg"),{"reg":reg}).first():
                 skipped+=1
+                notify("processing",processed,total,imported,skipped)
                 continue
             erp=resolve_erp_key(row["Guide_ERP_ID"], guide_keys)
             student=conn.execute(text("SELECT student_name FROM public.master_students WHERE reg_no=:reg FOR UPDATE"),{"reg":reg}).first()
@@ -282,5 +296,7 @@ def import_legacy_submissions(data,filename,actor):
                 {"reg":reg,"programme":prog,"name":student[0],"title":row["Project_Title"],"domain":row["Domain"],
                  "ptype":row["Project Type"],"erp":erp,"guide":guide[0],"link":link})
             imported+=1
+            notify("processing",processed,total,imported,skipped)
         _audit(conn,actor,"LEGACY_PROJECTS_IMPORTED")
+        notify("committing",total,total,imported,skipped)
     return imported,skipped

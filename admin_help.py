@@ -64,7 +64,7 @@ This is a read-only report, not an import or approval action. Prepare it again a
 1. Upload and verify the Faculty and Student master lists first. Close new submissions.
 2. Prepare Excel/CSV with Programme, Register_Number, Student_Name, Project_Title, Domain, Guide_Name, Project Type, Guide_ERP_ID; Abstract_Link is optional (HTTPS).
 3. Registration → **Import Previous Submissions** → upload the file → select **Import previous submissions**.
-4. Check the imported and skipped counts. Resolve missing master records or incomplete rows before retrying.
+4. The import shows READY, STARTED, IN PROGRESS and COMPLETED or STOPPED. While processing, counts are provisional until the transaction commits. Check imported/skipped totals and Registration Progress; resolve missing master records or incomplete rows before retrying.
 5. Use Registration Progress to verify the records; previous PDFs are not automatically copied. If needed, attach the original PDF for that student using the admin abstract upload.
 
 **Remember:** Existing project registrations and approved mappings are not overwritten. This is not a full database restore and is not the correct way to update a guide or panel.

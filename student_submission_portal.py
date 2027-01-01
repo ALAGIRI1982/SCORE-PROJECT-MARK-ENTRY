@@ -1,5 +1,6 @@
 """Student project submission and administration, backed exclusively by Supabase."""
 import time
+from hashlib import sha256
 import pandas as pd
 from erp_ids import display_erp, display_erp_frame, display_erp_labels
 import streamlit as st
@@ -128,6 +129,7 @@ def _controls():
     st.subheader("Portal Submission Control")
     st.caption("Controls new project submissions only. Existing students can still sign in.")
     portal_currently_open=is_portal_open()
+    st.write(f"**Registration status: {'OPEN' if portal_currently_open else 'CLOSED'}**")
     if st.button("Stop Accepting Submissions" if portal_currently_open else "Re-Open Submissions",key="adm_toggle_submissions"):
         set_portal_open(not portal_currently_open,admin_auth.actor()); st.rerun()
     st.subheader("Guide Change Request Control")
@@ -145,16 +147,96 @@ def _legacy_import():
     st.info("Before opening the Supabase-only portal, import an offline Excel or CSV export of prior submissions, if any. Upload faculty and student masters first. Existing database submissions and approved mappings are not overwritten.")
     uploaded=st.file_uploader("Previous submission export",type=["xlsx","csv"],key="adm_legacy_file")
     st.caption("Required: the eight Student Submission File columns. Abstract_Link is optional; old PDF links are retained but PDFs are not automatically copied.")
-    if st.button("Import previous submissions",key="adm_import_legacy",disabled=uploaded is None):
-        admin_auth.require_admin()
-        if sb.read_portal_open():
-            st.error("Close new submissions before importing legacy records.")
+
+    # Persist the last outcome for the selected file across Streamlit reruns.
+    key="adm_legacy_import_report"
+    fingerprint=(uploaded.name, sha256(uploaded.getvalue()).hexdigest()) if uploaded is not None else None
+    report=st.session_state.get(key, {})
+    if report.get("file") != fingerprint:
+        st.session_state.pop(key,None)
+        report={}
+    clicked=st.button("Import previous submissions",key="adm_import_legacy",
+                      type="primary",disabled=uploaded is None)
+    status=st.empty()
+    bar=st.empty()
+    details=st.empty()
+    if clicked and uploaded is not None:
+        # Render a visible started state BEFORE doing any database work.
+        report={"file":fingerprint,"state":"running","stage":"starting","processed":0,
+                "total":0,"pending":0,"skipped":0,"percent":0}
+        st.session_state[key]=report
+        status.info("IMPORT STARTED — checking registration status…")
+        bar.progress(0,text="Starting import…")
+        details.caption("Please wait. Records will be saved together after successful validation.")
+        last_update=[0.0,None]
+
+        def on_progress(stage,processed,total,pending,skipped):
+            # Keep the true row counts even when limiting UI updates.
+            percent=0 if stage=="reading" else 5 if stage=="checking" else (
+                98 if stage=="committing" else 5+int(90*processed/max(total,1)))
+            report.update(stage=stage,processed=processed,total=total,
+                          pending=pending,skipped=skipped,percent=percent)
+            now=time.monotonic()
+            if stage==last_update[1] and 0<processed<total and now-last_update[0]<0.25:
+                return
+            last_update[:]=[now,stage]
+            st.session_state[key]=report
+            labels={"reading":"Reading and validating the Excel file",
+                    "checking":"Checking database and master records",
+                    "processing":"Checking and preparing student records",
+                    "committing":"Finalizing database transaction"}
+            status.info("IMPORT IN PROGRESS — "+labels.get(stage,stage)+"…")
+            bar.progress(percent,text=f"{processed:,} / {total:,} records processed" if total else labels.get(stage,stage))
+            details.caption(f"Pending inserts: {pending:,} | Already registered: {skipped:,}. "
+                            "Counts are provisional until the database confirms completion.")
+
+        try:
+            admin_auth.require_admin()
+            if sb.read_portal_open():
+                raise ValueError("Close new submissions before importing legacy records.")
+            with measure("import previous student submissions"):
+                count,skipped=sb.import_legacy_submissions(
+                    uploaded.getvalue(),uploaded.name,admin_auth.actor(),progress=on_progress)
+        except (ValueError,PermissionError) as exc:
+            report.update(state="failed",message=str(exc))
+        except Exception:
+            # Do not disclose SQL, connection details, or private row data.
+            report.update(state="uncertain" if report.get("stage")=="committing" else "failed",
+                          message="The database did not confirm completion. Check Registration Progress before retrying.")
         else:
-            count,skipped=sb.import_legacy_submissions(uploaded.getvalue(),uploaded.name,admin_auth.actor())
-            get_submissions_df.clear()
-            pc.invalidate_mapping()
-            st.session_state.pop("admin_submission_export",None)
-            st.success(f"Imported {count} submissions; skipped {skipped} already recorded.")
+            # Only returning from the transaction means that records are saved.
+            report.update(state="completed",pending=count,skipped=skipped,percent=100,
+                          processed=count+skipped,total=count+skipped)
+            # A cache-refresh failure must never turn a committed import into a
+            # false failure or prompt the admin to submit it again.
+            try:
+                get_submissions_df.clear()
+                pc.invalidate_mapping()
+                st.session_state.pop("admin_submission_export",None)
+            except Exception:
+                report["message"]="Import committed. Click Refresh Data before downloading reports."
+        st.session_state[key]=report
+    elif report.get("state")=="running":
+        # A rerun/restart can end the session without a returned result. Never
+        # imply either a commit or rollback when the outcome was not confirmed.
+        report.update(state="uncertain",
+                      message="A previous import did not report completion. Check Registration Progress before retrying.")
+        st.session_state[key]=report
+
+    if report.get("state")=="completed":
+        status.success(f"IMPORT COMPLETED — Imported {report['pending']:,} submissions; "
+                       f"skipped {report['skipped']:,} already recorded.")
+        bar.progress(100,text=f"{report['total']:,} / {report['total']:,} records processed")
+        details.caption(report.get("message","Database commit confirmed. Open Registration Progress to verify the records."))
+    elif report.get("state") in ("failed","uncertain"):
+        status.error("IMPORT STOPPED — "+report.get("message","Import could not complete."))
+        bar.progress(report.get("percent",0),text=f"Last progress: {report.get('processed',0):,} / {report.get('total',0):,}")
+        details.caption("Counts before completion are not committed counts. Check Registration Progress; "
+                        "validation failures roll back the entire import.")
+    elif uploaded is not None and not clicked:
+        status.info("READY — File selected. Click Import previous submissions to start.")
+    elif uploaded is None:
+        status.caption("WAITING FOR FILE — Select an Excel or CSV file.")
 
 def _admin():
     admin_auth.require_admin()
