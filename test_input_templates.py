@@ -143,12 +143,71 @@ class InputTemplateTests(unittest.TestCase):
                                   "Off-Campus Internship": [["Criterion B", 15]],
                                   "Guide": [["Criterion C", 20]]})
         out.name = "criteria.xlsx"
-        ns = functions_from("mark_report.py", {"parse_criteria_file", "_parse_single_criteria_df", "clean_header_text", "norm_col_key"},
+        ns = functions_from("mark_report.py", {"parse_criteria_file", "panel_sheet_review", "_parse_single_criteria_df", "clean_header_text", "norm_col_key"},
             TYPE_INHOUSE="In-House", TYPE_OFFCAMPUS="Off-Campus Internship", TYPE_ALL="All")
         panel, guide = ns["parse_criteria_file"](out)
         self.assertEqual(list(panel.Max_Marks), [10.0, 15.0])
         self.assertEqual(list(guide.Max_Marks), [20.0])
         self.assertEqual(list(guide.Project_Type), ["All"])
+
+    def test_review_specific_rubric_sheets_and_guide_preservation(self):
+        from openpyxl import Workbook
+        wb = Workbook()
+        wb.remove(wb.active)
+        for name, criterion, maximum in [
+            ("Review 2 In-House", "Implementation", 15),
+            ("R2 Off-Campus Internship", "Progress", 20),
+            ("Review 1 In-House", "Proposal", 5),
+            ("Review 1 Off-Campus Internship", "Plan", 10),
+            ("Guide", "Common guide", 25),
+        ]:
+            ws = wb.create_sheet(name)
+            ws.append(["Criterion Name", "Max Marks"])
+            ws.append([criterion, maximum])
+        out = BytesIO()
+        wb.save(out)
+        wb.close()
+        out.name = "criteria.xlsx"
+        ns = functions_from("mark_report.py", {"parse_criteria_file", "panel_sheet_review", "_parse_single_criteria_df", "clean_header_text", "norm_col_key"},
+            TYPE_INHOUSE="In-House", TYPE_OFFCAMPUS="Off-Campus Internship", TYPE_ALL="All")
+        parse = ns["parse_criteria_file"]
+        for review, names, maxima in [
+            ("Review-1", ["Proposal", "Plan"], [5.0, 10.0]),
+            ("Review-2", ["Implementation", "Progress"], [15.0, 20.0]),
+        ]:
+            out.seek(0)
+            panel, guide = parse(out, review_name=review, include_guide=False)
+            self.assertEqual(list(panel.Criterion_Name), names)
+            self.assertEqual(list(panel.Max_Marks), maxima)
+            self.assertIsNone(guide)
+        out.seek(0)
+        with self.assertRaisesRegex(ValueError, "specifically for Final"):
+            parse(out, review_name="Final", include_guide=False)
+        out.seek(0)
+        _, guide = parse(out, review_name="Review-2", include_guide=True)
+        self.assertEqual(list(guide.Criterion_Name), ["Common guide"])
+
+    def test_review_two_generic_template_and_wrong_review_rejected(self):
+        out = filled("criteria", {"In-House": [["Review two item", 14]],
+                                  "Off-Campus Internship": [["Review two report", 16]],
+                                  "Guide": [["Common", 10]]})
+        out.name = "criteria.xlsx"
+        ns = functions_from("mark_report.py", {"parse_criteria_file", "panel_sheet_review", "_parse_single_criteria_df", "clean_header_text", "norm_col_key"},
+            TYPE_INHOUSE="In-House", TYPE_OFFCAMPUS="Off-Campus Internship", TYPE_ALL="All")
+        panel, guide = ns["parse_criteria_file"](out, review_name="Review-2", include_guide=False)
+        self.assertEqual(list(panel.Max_Marks), [14.0, 16.0])
+        self.assertIsNone(guide)
+        out.seek(0)
+        wb = load_workbook(out)
+        wb["In-House"].title = "Review 1 In-House"
+        wb["Off-Campus Internship"].title = "Review 1 Off-Campus Internship"
+        wrong = BytesIO()
+        wb.save(wrong)
+        wb.close()
+        wrong.name = "criteria.xlsx"
+        wrong.seek(0)
+        with self.assertRaisesRegex(ValueError, "specifically for Review-2"):
+            ns["parse_criteria_file"](wrong, review_name="Review-2", include_guide=False)
 
     def test_help_downloads_all_nine(self):
         stub = MagicMock()

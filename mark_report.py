@@ -1805,13 +1805,30 @@ def _parse_single_criteria_df(raw: pd.DataFrame, project_type: str, id_prefix: s
     return rows
 
 
-def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Read the supported criteria worksheets and build panel and guide rubric dataframes."""
+def panel_sheet_review(sheet_name: str) -> str | None:
+    """Recognise optional explicit review labels without changing generic sheets."""
+    name = sheet_name.lower()
+    match = re.search(r"review[\s_-]*([123])(?!\d)|(?<![a-z0-9])r[\s_-]*([123])(?![a-z0-9])", name)
+    if match:
+        number = match.group(1) or match.group(2)
+        return {"1": "Review-1", "2": "Review-2", "3": "Final"}[number]
+    if re.search(r"(?<![a-z])final(?:[\s_-]*review)?(?![a-z])", name):
+        return "Final"
+    return None
+
+
+def parse_criteria_file(uploaded_file, review_name=None, *, include_guide=True) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """Select the target review's panel sheets; guide criteria are common.
+
+    Generic sheet names remain supported. Explicitly labelled sheets must
+    match the selected review; never silently use a different review's sheet.
+    """
     name = uploaded_file.name.lower()
     if name.endswith(".csv"):
         raise ValueError("Please upload an Excel (.xlsx / .xls) Criteria file.")
     xls = pd.ExcelFile(uploaded_file)
     panel_sheets: dict[str, str] = {}
+    panel_candidates: dict[str, list[tuple[str | None, str]]] = {}
     guide_sheets: dict[str, str] = {}
     single_guide_sheet: str | None = None
 
@@ -1825,12 +1842,25 @@ def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
             if is_guide_sheet:
                 guide_sheets[TYPE_OFFCAMPUS] = sheet_name
             else:
-                panel_sheets[TYPE_OFFCAMPUS] = sheet_name
+                panel_candidates.setdefault(TYPE_OFFCAMPUS, []).append((panel_sheet_review(sheet_name), sheet_name))
         elif any(k in norm for k in ("inhouse", "internal")):
             if is_guide_sheet:
                 guide_sheets[TYPE_INHOUSE] = sheet_name
             else:
-                panel_sheets[TYPE_INHOUSE] = sheet_name
+                panel_candidates.setdefault(TYPE_INHOUSE, []).append((panel_sheet_review(sheet_name), sheet_name))
+
+    for project_type, candidates in panel_candidates.items():
+        tagged = [(review, sheet) for review, sheet in candidates if review is not None]
+        if tagged:
+            choices = [sheet for review, sheet in tagged if review == review_name]
+            if not choices:
+                raise ValueError(f"No '{project_type}' rubric sheet specifically for {review_name or 'the selected review'}. "
+                                 "Upload the correct review workbook or name its sheets for that review.")
+        else:
+            choices = [sheet for _, sheet in candidates]
+        if len(choices) != 1:
+            raise ValueError(f"Multiple '{project_type}' rubric sheets match {review_name or 'the workbook'}. Keep exactly one.")
+        panel_sheets[project_type] = choices[0]
 
     missing_sheets = [t for t in (TYPE_INHOUSE, TYPE_OFFCAMPUS) if t not in panel_sheets]
     if missing_sheets:
@@ -1843,6 +1873,13 @@ def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
     panel_rows.extend(_parse_single_criteria_df(pd.read_excel(xls, sheet_name=panel_sheets[TYPE_OFFCAMPUS]), TYPE_OFFCAMPUS, "OC_C"))
     if not panel_rows:
         raise ValueError("The criteria workbook contains no valid panel criteria rows.")
+    for project_type in (TYPE_INHOUSE, TYPE_OFFCAMPUS):
+        if not any(row["Project_Type"] == project_type for row in panel_rows):
+            raise ValueError(f"No valid panel rubric rows for '{project_type}'.")
+
+    cols = ["Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"]
+    if not include_guide:
+        return pd.DataFrame(panel_rows, columns=cols), None
 
     guide_rows = []
     if single_guide_sheet is not None:
@@ -1858,7 +1895,6 @@ def parse_criteria_file(uploaded_file) -> tuple[pd.DataFrame, pd.DataFrame]:
     if not guide_rows:
         raise ValueError("The criteria workbook contains no valid guide criteria rows.")
 
-    cols = ["Project_Type", "Criterion_ID", "Criterion_Name", "Max_Marks"]
     return pd.DataFrame(panel_rows, columns=cols), pd.DataFrame(guide_rows, columns=cols)
 
 
@@ -1975,7 +2011,9 @@ _needs_review = _active_vit_section in {"Panel In-charge", "Project Evaluation"}
     _active_vit_section == "Admin Setup"
     and st.session_state.get("unified_mark_workspace", "Mark Evaluation") == "Mark Evaluation"
 )
-active_review_global = _cached_get_active_review() if _needs_review else None
+# Read the review switch authoritatively on evaluation-page reruns; a
+# cache in another Streamlit worker must not retain the previous review.
+active_review_global = db.get_active_review() if _needs_review else None
 
 # The integrated app.py renders the single shared VIT SCORE header.
 # Keep the active review settings here for the role tabs, without repeating banners.
@@ -2157,7 +2195,9 @@ if tab_panel is not None:
           try:
               panels_df = _cached_read_panels()
               students_df = _cached_read_students()
-              criteria_df = _cached_read_criteria(is_guide=False, review_name=active_review_global)
+              # Use the latest saved criteria for the active review, not a
+              # possibly stale copy cached in another Streamlit worker.
+              criteria_df = db.read_criteria(is_guide=False, review_name=active_review_global)
               submitted_df = _cached_read_submitted_panels(review_name=active_review_global)
 
               panels_df["Panel_Norm"] = panels_df["Panel_No"].apply(norm_panel)
@@ -2359,6 +2399,8 @@ if tab_panel is not None:
                           prev_status = info["prev_status"]
                           row_valid = info["row_valid"]
                           num_cols = min(3, max(1, len(crit_records)))
+                          # Changed rubrics invalidate unsaved positional marks.
+                          rubric_version = hashlib.sha256(repr(crit_records).encode("utf-8")).hexdigest()[:16]
 
                           status_badge = (
                               f"🟢 SAVED ({prev_row.get('Total_Marks', '')})"
@@ -2399,7 +2441,7 @@ if tab_panel is not None:
                                           c_idx = row_start + col_idx
                                           cname = clean_header_text(crow["Criterion_Name"])
                                           max_m = float(crow["Max_Marks"])
-                                          w_key = f"m_{active_review_global}_{reg_no}_{c_idx}"
+                                          w_key = f"m_{active_review_global}_{reg_no}_{rubric_version}_{c_idx}"
                                           prev_val = get_prev_score(prev_row, cname) if prev_row else None
                                           default_m = min(max(prev_val, 0.0), max_m) if prev_val is not None else None
                                           cur_val = st.session_state.get(w_key, default_m)
@@ -2506,7 +2548,7 @@ if tab_panel is not None:
                                       )
                                       save_clicked = st.button(
                                           save_btn_label,
-                                          key=f"save_p_{active_review_global}_{reg_no}",
+                                          key=f"save_p_{active_review_global}_{reg_no}_{rubric_version}",
                                           type="primary",
                                           disabled=is_locked or (bool(panel_exceed_errors) and not is_absent),
                                           use_container_width=True,
@@ -3231,7 +3273,7 @@ if tab_admin is not None:
                       st.markdown('<div class="section-card"><h3>🎛️ Global 4-Mark Evaluation Controls</h3></div>', unsafe_allow_html=True)
                       c_rev, c_guide = st.columns(2)
                       with c_rev:
-                          current_rev = _cached_get_active_review()
+                          current_rev = active_review_global
                           selected_rev = st.selectbox(
                               "Active Panel Review (Applies to all Panels)",
                               options=REVIEW_OPTIONS,
@@ -3240,6 +3282,9 @@ if tab_admin is not None:
                           )
                           if st.button("Update Active Panel Review", type="primary", use_container_width=True):
                               db.set_active_review(selected_rev, actor=admin_actor)
+                              if selected_rev != current_rev:
+                                  st.session_state.pop("pending_upload_preview", None)
+                                  st.session_state.pop("last_save_status", None)
                               _clear_portal_read_cache()
                               st.success(f"Switched portal to **{selected_rev}**!")
                               st.rerun()
@@ -3264,14 +3309,33 @@ if tab_admin is not None:
                           f'<div class="section-card-amber"><h3>📂 Schedule &amp; Criteria Upload (Panel Rubric → {esc(active_review_global)})</h3></div>',
                           unsafe_allow_html=True,
                       )
+                      saved_panel_criteria = db.read_criteria(is_guide=False, review_name=active_review_global)
+                      review_label = REVIEW_LABELS[active_review_global]
+                      st.markdown(f"**Currently saved panel rubrics — {review_label}**")
+                      if saved_panel_criteria.empty:
+                          st.warning(f"No panel rubrics saved for {review_label}. Upload its criteria Excel below. "
+                                     "Switching the active review does not copy rubrics from another review.")
+                      else:
+                          st.dataframe(saved_panel_criteria, use_container_width=True, hide_index=True)
+                          totals = saved_panel_criteria.groupby("Project_Type")["Max_Marks"].sum()
+                          st.caption("Maximum marks: " + " | ".join(f"{ptype}: {total:g}" for ptype, total in totals.items()))
+                      st.caption("To update only panel rubrics, leave the schedule PDF empty. Existing panel allocations and marks are not changed.")
                       u_col1, u_col2 = st.columns(2)
                       with u_col1:
-                          pdf_file = st.file_uploader("1. Upload Panel Schedule PDF (Optional if only updating criteria)", type=["pdf"])
+                          pdf_file = st.file_uploader("1. Upload Panel Schedule PDF (Optional if only updating criteria)", type=["pdf"],
+                                                      key=f"evaluation_schedule_{active_review_global}")
                       with u_col2:
                           download_excel_template("criteria", "evaluation_criteria")
                           crit_file = st.file_uploader(
-                              f"2. Upload Criteria Excel for {active_review_global} & Guide ('In-House', 'Off-Campus Internship', 'Guide')",
+                              f"2. Upload Panel Criteria Excel for {review_label} ('In-House', 'Off-Campus Internship')",
                               type=["xlsx", "xls"],
+                              key=f"evaluation_criteria_{active_review_global}",
+                          )
+                          update_guide_rubrics = st.checkbox(
+                              "Also update the common Guide rubrics",
+                              value=active_review_global == "Review-1",
+                              key=f"evaluation_update_guide_{active_review_global}",
+                              help="Leave unchecked to change only this review's panel rubrics and preserve existing Guide rubrics.",
                           )
 
                       act_col1, act_col2 = st.columns([2, 1])
@@ -3333,7 +3397,9 @@ if tab_admin is not None:
                                           parse_schedule_pdf(pdf_file.read()) if pdf_file is not None else (None, None)
                                       )
                                       panel_criteria_p, guide_criteria_p = (
-                                          parse_criteria_file(crit_file) if crit_file is not None else (None, None)
+                                          parse_criteria_file(crit_file, review_name=active_review_global,
+                                                              include_guide=update_guide_rubrics)
+                                          if crit_file is not None else (None, None)
                                       )
                                       st.session_state["pending_upload_preview"] = {
                                           "run_id": db._compat_run_id(active_review_global),
@@ -3367,7 +3433,7 @@ if tab_admin is not None:
                           else:
                               st.caption(f"Preview prepared for {preview_review} on {preview_data.get('created_at', 'unknown time')}.")
                           if preview_data["panel_criteria_df"] is not None:
-                              st.markdown(f"**Panel Criteria Preview ({active_review_global}):**")
+                              st.markdown(f"**Panel Criteria Preview ({preview_review}):**")
                               st.dataframe(preview_data["panel_criteria_df"], use_container_width=True, hide_index=True)
                           if preview_data["guide_criteria_df"] is not None:
                               st.markdown("**Guide Criteria Preview:**")
