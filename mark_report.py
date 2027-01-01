@@ -27,7 +27,7 @@ import db
 import admin_auth
 from admin_help import render_context
 from input_templates import download_excel_template, REVIEW2_WORKBOOK_NOTE
-from portal_navigation import MARK_LABELS, mark_tasks
+from portal_navigation import MARK_LABELS, mark_tasks, navigation_cards
 from faculty_scheduler_input import faculty_scheduler_excel
 import guide_selection_backend as guide_db
 
@@ -277,7 +277,7 @@ def _render_review_scheduler():
         st.error(f'Could not load Review 1 & 2 scheduler backend: {_scheduler_import_error_text}')
         return
     st.markdown('#### Review 1 & Review 2 Panel Scheduler')
-    stage = st.radio('Review stage', ['Review-1 — create new panels', 'Review-2 — reuse Review-1 panels'], horizontal=True, key='adm_review_stage')
+    stage = navigation_cards('Review stage', ['Review-1 — create new panels', 'Review-2 — reuse Review-1 panels'], key='adm_review_stage', compact=True)
     # Stage-specific keys keep the Review-1 and Review-2 workbooks independent.
     # The institution logo is common to both stages, so it deliberately uses
     # one stable widget key and remains selected when the stage is switched.
@@ -2330,12 +2330,12 @@ if tab_panel is not None:
                       pending_count = sum(1 for r in roster_rows if "PENDING" in r["Status"])
                       sel_c1, sel_prev, sel_next, sel_c2 = st.columns([2.6, 0.55, 0.55, 1.3], vertical_alignment="bottom")
                       with sel_c2:
-                          status_filter = st.radio(
+                          status_filter = navigation_cards(
                               "Filter List",
                               ["All", "Pending Only"],
                               format_func=lambda opt: f"All ({all_count})" if opt == "All" else f"Pending Only ({pending_count})",
-                              horizontal=True,
                               key=f"p_filter_{active_review_global}_{official_panel_no}",
+                              compact=True,
                           )
 
                       filtered_regs = [
@@ -2748,10 +2748,9 @@ if tab_guide is not None:
                   st.rerun()
 
           try:
-              guide_workspace = st.radio(
+              guide_workspace = navigation_cards(
                   "Guide Workspace",
                   ["📝 Mark Entry", "💬 View Review Comments", "🔄 Guide Change Requests"],
-                  horizontal=True,
                   label_visibility="collapsed",
                   format_func=lambda v: {"📝 Mark Entry": "Guide Marks", "💬 View Review Comments": "Review Comments", "🔄 Guide Change Requests": "Guide Change Requests"}[v],
                   key=f"guide_workspace_{active_guide_erp}",
@@ -2909,12 +2908,12 @@ if tab_guide is not None:
                           g_pending_count = sum(1 for r in g_roster_rows if "PENDING" in r["Status"])
                           gs_c1, gs_prev, gs_next, gs_c2 = st.columns([2.6, 0.55, 0.55, 1.3], vertical_alignment="bottom")
                           with gs_c2:
-                              g_status_filter = st.radio(
+                              g_status_filter = navigation_cards(
                                   "Filter List",
                                   ["All", "Pending Only"],
                                   format_func=lambda opt: f"All ({g_all_count})" if opt == "All" else f"Pending Only ({g_pending_count})",
-                                  horizontal=True,
                                   key=f"g_filter_{active_guide_erp}",
+                                  compact=True,
                               )
 
                           g_filtered_regs = [
@@ -3198,10 +3197,11 @@ if tab_guide is not None:
                               canonical = "All Reviews"
                           if prior != canonical:
                               st.session_state[rev_key] = canonical
-                      rev_filter = st.radio(
+                      rev_filter = navigation_cards(
                           "Select Review", ["All Reviews"] + REVIEW_OPTIONS,
                           format_func=lambda value: REVIEW_LABELS.get(value, value),
-                          horizontal=True, key=rev_key,
+                          key=rev_key,
+                          compact=True,
                       )
                       reviews_to_show = tuple(REVIEW_OPTIONS if rev_filter == "All Reviews" else [rev_filter])
                       st.button("🔄 Refresh Review Comments", key=f"refresh_review_comments_{active_guide_erp}")
@@ -3253,10 +3253,11 @@ if tab_admin is not None:
                   if st.session_state.get(selection_key) not in options:
                       previous = st.session_state.get("adm_mark_eval_section")
                       st.session_state[selection_key] = previous if previous in options else options[0]
-                  mark_admin_section = st.radio(
+                  mark_admin_section = navigation_cards(
                       "Task", options,
                       format_func=lambda v: MARK_LABELS.get(v, v),
-                      horizontal=True, key=selection_key,
+                      key=selection_key,
+                      compact=True,
                   )
                   st.session_state["adm_mark_eval_section"] = mark_admin_section
                   render_context({
@@ -3649,11 +3650,12 @@ if tab_admin is not None:
                               key="dl_all_4_pending",
                           )
 
-                      pending_key = st.radio(
+                      pending_key = navigation_cards(
                           "Pending list",
                           list(pending_sheets),
                           format_func=lambda k: f"{k.replace('Pending_', '').replace('_', ' ')} ({len(pending_sheets[k])})",
-                          horizontal=True, key="adm_pending_view"
+                          key="adm_pending_view",
+                          compact=True,
                       )
                       df_view = pending_sheets[pending_key]
                       if df_view.empty:

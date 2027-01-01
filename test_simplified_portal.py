@@ -88,8 +88,6 @@ class SimplifiedPortalTests(unittest.TestCase):
                 st.session_state[f"admin_task_{group.lower().replace(' ', '_')}_v2"] = task
                 st.columns = MagicMock(return_value=(MagicMock(), MagicMock()))
                 st.columns.return_value[1].button.return_value = False
-                st.radio = MagicMock(return_value=group)
-                st.selectbox = MagicMock(return_value=task)
                 auth = types.ModuleType("admin_auth")
                 auth.is_authenticated = MagicMock(return_value=True)
                 auth.actor = MagicMock(return_value="admin")
@@ -99,6 +97,7 @@ class SimplifiedPortalTests(unittest.TestCase):
                     spec = importlib.util.spec_from_file_location("_test_dashboard_v2", ROOT / "admin_dashboard.py")
                     module = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(module)
+                    module.navigation_cards = MagicMock(side_effect=lambda label, options, **kwargs: st.session_state[kwargs["key"]])
                     module.render_master_uploads = MagicMock()
                     module.render_help = MagicMock()
                     module.render()

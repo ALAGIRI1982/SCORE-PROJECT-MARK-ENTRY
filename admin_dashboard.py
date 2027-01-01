@@ -9,7 +9,7 @@ import admin_auth
 from admin_help import render_context, render_manual
 from input_templates import download_excel_template, render_all_excel_templates
 from file_contracts import FILE_FORMATS, SUBMISSION_COLUMNS
-from portal_navigation import ADMIN_TASKS, TASK_LABELS, initial_admin_section
+from portal_navigation import ADMIN_TASKS, TASK_LABELS, initial_admin_section, navigation_cards
 
 
 def render_master_uploads():
@@ -85,7 +85,7 @@ def render():
         st.session_state[section_key] = initial_admin_section(
             old_workspace, st.session_state.get("adm_mark_eval_section")
         )
-    section = st.radio("Admin Workspace", list(ADMIN_TASKS), horizontal=True, key=section_key)
+    section = navigation_cards("Admin Workspace", list(ADMIN_TASKS), key=section_key)
     tasks = ADMIN_TASKS[section]
     if len(tasks) == 1:
         workspace = tasks[0]
@@ -93,7 +93,7 @@ def render():
         task_key = f"admin_task_{section.lower().replace(' ', '_')}_v2"
         if st.session_state.get(task_key) not in tasks:
             st.session_state[task_key] = old_workspace if old_workspace in tasks else tasks[0]
-        workspace = st.selectbox("Task", tasks, format_func=lambda v: TASK_LABELS.get(v, v), key=task_key)
+        workspace = navigation_cards("Task", tasks, format_func=lambda v: TASK_LABELS.get(v, v), key=task_key, compact=True)
     st.session_state["unified_admin_workspace"] = workspace
     st.session_state["unified_mark_section_group"] = section
 

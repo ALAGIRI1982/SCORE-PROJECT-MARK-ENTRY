@@ -8,6 +8,7 @@ import runpy
 from pathlib import Path
 import streamlit as st
 from portal_performance import measure
+from portal_navigation import navigation_cards
 
 st.set_page_config(
     page_title="VIT SCORE | Project Portal",
@@ -97,37 +98,6 @@ st.markdown(
         object-fit: contain;
     }
 
-    /* One shared navigation row for all four work areas. */
-    .vit-portal-navigation-anchor { display: none; }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) {
-        background: linear-gradient(110deg, #f0efff 0%, #f8f7ff 55%, #f0edff 100%);
-        border: 1px solid #ded9ff; border-radius: 17px;
-        box-shadow: 0 5px 16px rgba(79, 70, 229, .09);
-        padding: 7px 10px 4px; margin: 0 0 18px 0;
-        border-bottom: 4px solid #7651f5;
-    }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] { margin: 0; }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] > div[role="radiogroup"] {
-        display: flex; flex-direction: row; flex-wrap: nowrap; align-items: stretch;
-        justify-content: space-between; width: 100%; gap: 0;
-    }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label {
-        flex: 1 1 25%; min-width: 0; justify-content: center;
-        padding: 12px 8px; margin: 0; border-right: 2px solid #c9c1fa;
-        border-radius: 0; color: #171b49 !important;
-        font-size: clamp(12px, 1.05vw, 16px); font-weight: 650;
-        white-space: nowrap; transition: background .15s ease, color .15s ease;
-    }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label:last-child { border-right: 0; }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label:has(input:checked) {
-        background: rgba(116, 81, 245, .13); color: #4b2fc4 !important; border-radius: 10px;
-    }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label > div:first-child { display: none !important; }
-    [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label p {
-        font-size: inherit !important; font-weight: inherit !important; color: inherit !important;
-        white-space: nowrap;
-    }
-
     /* Consistent application controls and readable work area. */
     [data-testid="stDataFrame"] { border: 1px solid #d9d5fa; border-radius: 12px; }
     div[data-testid="stForm"] { border-radius: 14px; }
@@ -137,7 +107,6 @@ st.markdown(
     }
     @media (max-width: 1050px) {
         .vit-main-banner { grid-template-columns: minmax(0, 1.5fr) minmax(210px, .8fr); padding: 24px; gap: 20px; }
-        [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label { padding: 10px 5px; font-size: 12px; }
     }
     @media (max-width: 760px) {
         [data-testid="stMainBlockContainer"] { padding-left: .6rem !important; padding-right: .6rem !important; }
@@ -145,9 +114,6 @@ st.markdown(
         .vit-logo-wrap { justify-content: flex-start; }
         .vit-logo-wrap img { width: min(100%, 390px); max-height: 105px; }
         .vit-heading { font-size: clamp(26px, 6vw, 36px); }
-        [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] > div[role="radiogroup"] { flex-wrap: wrap; }
-        [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label { flex: 1 1 45%; min-width: 0; border-right: 0; border-bottom: 1px solid #d7d0ff; white-space: normal; }
-        [data-testid="stVerticalBlock"]:has(.vit-portal-navigation-anchor) [data-testid="stRadio"] label p { white-space: normal; text-align: center; }
     }
     </style>
     """,
@@ -199,12 +165,10 @@ BANNER_CONTENT = {
 
 banner = st.empty()
 with st.container():
-    st.markdown('<span class="vit-portal-navigation-anchor"></span>', unsafe_allow_html=True)
-    selected_area = st.radio(
+    selected_area = navigation_cards(
         "VIT SCORE Navigation",
         NAV_DISPLAY_ORDER,
         format_func=NAV_LABELS.__getitem__,
-        horizontal=True,
         label_visibility="collapsed",
         key="vit_portal_navigation",
     )

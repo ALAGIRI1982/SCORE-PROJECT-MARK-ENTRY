@@ -520,13 +520,12 @@ class NavigationTests(unittest.TestCase):
                 def container():
                     yield
                 st.container = container
-                st.radio = Mock(return_value=option)
                 auth = types.ModuleType("admin_auth")
                 auth.is_authenticated = Mock(return_value=False)
                 dashboard = types.ModuleType("admin_dashboard")
                 dashboard.render = Mock()
                 with patch.dict(sys.modules, {"streamlit": st, "admin_auth": auth,
-                                              "admin_dashboard": dashboard}), patch("runpy.run_path"):
+                                              "admin_dashboard": dashboard}), patch("runpy.run_path"), patch("portal_navigation.navigation_cards", return_value=option):
                     load("_test_app_banner", "app.py")
                 placeholder.markdown.assert_called_once()
                 banner_html = placeholder.markdown.call_args.args[0]

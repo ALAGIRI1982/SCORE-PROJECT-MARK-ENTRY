@@ -4,6 +4,7 @@ from hashlib import sha256
 import pandas as pd
 from erp_ids import display_erp, display_erp_frame, display_erp_labels
 import streamlit as st
+from portal_navigation import navigation_cards
 from fpdf import FPDF
 import db
 import submission_backend as sb
@@ -259,7 +260,7 @@ def _admin():
     if st.session_state.get("adm_submission_workspace") not in workspaces:
         st.session_state["adm_submission_workspace"] = workspaces[0]
     st.session_state.pop("adm_access_codes", None)
-    workspace=st.radio("Submission Administration",workspaces,horizontal=True,key="adm_submission_workspace")
+    workspace=navigation_cards("Submission Administration", workspaces, key="adm_submission_workspace")
     if workspace=="Control & Export":
         _controls()
     elif workspace=="Guide Assignment Audit":
@@ -280,7 +281,7 @@ def _admin():
         c3.metric("Non-Registered",total-registered)
         c4.metric("Completion",f"{100*registered/total if total else 0:.1f}%")
         st.dataframe(summary,use_container_width=True,hide_index=True)
-        view=st.radio("Registration Status",["Registered Students","Non-Registered Students"],horizontal=True)
+        view=navigation_cards("Registration Status", ["Registered Students","Non-Registered Students"], key="adm_registration_status_view", compact=True)
         frame=sub_df if view=="Registered Students" else pending
         prog=st.selectbox("Programme",["All Programmes"]+sorted(frame["Programme"].astype(str).unique().tolist()))
         if prog!="All Programmes":
