@@ -622,9 +622,31 @@ def _review_sql(column: str) -> str:
 
 
 def set_active_review(review_name: str, actor: str = "admin") -> None:
+    """Advance one review at a time, only after all earlier panels are complete.
+
+    Backward selection remains available for controlled corrections. The check
+    and the setting update share the exclusive roster transaction lock.
+    """
     review = canonical_review_name(review_name)
     _compat_ensure_schema()
-    _set_evaluation_switch("ACTIVE_REVIEW",review,actor,"SWITCH_REVIEW",{"review_name":review})
+    with get_engine().begin() as conn:
+        _lock_roster(conn, exclusive=True)
+        current, run_id, _, _ = _resolve_compat_context(conn)
+        if review == current:
+            return
+        if REVIEW_NAMES.index(review) > REVIEW_NAMES.index(current) + 1:
+            raise ValueError("Reviews must be completed in order. Select the next review.")
+        _, target_run, _, _ = _resolve_compat_context(conn, review)
+        if target_run != run_id:
+            raise ValueError(f"The selected review resolves to a different run ({target_run} vs {run_id}). "
+                             "Verify the active run and panel allocation before switching.")
+        if REVIEW_NAMES.index(review) > REVIEW_NAMES.index(current):
+            _require_prior_reviews_complete(conn, run_id, review, strict_review=current)
+        conn.execute(text("""INSERT INTO public.app_settings(key,value,updated_at)
+            VALUES('ACTIVE_REVIEW',:v,NOW()) ON CONFLICT(key) DO UPDATE
+            SET value=EXCLUDED.value,updated_at=NOW()"""), {"v":review})
+        _audit_in_transaction(conn, actor, "SWITCH_REVIEW", run_id,
+                              details={"previous_review":current,"review_name":review})
 
 
 def _resolve_compat_context(conn, review_name: str | None = None) -> tuple[str, str, str, bool]:
@@ -927,6 +949,139 @@ def _canonical_project_type(value):
     return raw
 
 
+def _panel_progress_from_rows(rows, criteria):
+    """Build an authoritative progress snapshot; a saved mark is not a submission."""
+    import math
+    limits = {}
+    for criterion in criteria:
+        ptype = _canonical_project_type(criterion["project_type"])
+        try:
+            maximum = float(criterion["max_marks"])
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(maximum) and maximum > 0:
+            limits[ptype] = limits.get(ptype, 0.0) + maximum
+    panels = {}
+    unassigned = 0
+    saved_students = 0
+    for row in rows:
+        panel = str(row["panel_id"] or "0")
+        if panel == "0" or not row["known_panel"]:
+            unassigned += 1
+            continue
+        item = panels.setdefault(panel, {"Panel":str(row["panel_no"] or panel),
+                                         "Students":0, "Valid marks":0,
+                                         "Final submitted":bool(row["submitted"])})
+        item["Students"] += 1
+        maximum = limits.get(_canonical_project_type(row["project_type"]), limits.get("ALL"))
+        status = str(row["status"] or "").strip().upper()
+        remarks = str(row["remarks"] or "").strip()
+        valid = False
+        if maximum is not None and remarks:
+            if status == "AB":
+                valid = str(row["total_marks"] or "").strip().upper() == "AB"
+            elif status == "PRESENT":
+                try:
+                    total = float(row["total_marks"])
+                    valid = math.isfinite(total) and 0 <= total <= maximum + 1e-6
+                except (TypeError, ValueError):
+                    pass
+        if valid:
+            item["Valid marks"] += 1
+            saved_students += 1
+    pending = []
+    complete = 0
+    for item in panels.values():
+        item["Pending entries"] = item["Students"] - item["Valid marks"]
+        if item["Final submitted"] and not item["Pending entries"]:
+            complete += 1
+        else:
+            pending.append(item)
+    total_panels = len(panels)
+    return {"total_students":len(rows), "valid_students":saved_students,
+            "total_panels":total_panels, "completed_panels":complete,
+            "unassigned_students":unassigned, "pending_panels":pending,
+            "is_complete":bool(total_panels) and not unassigned and complete == total_panels}
+
+
+def _panel_review_progress(conn, run_id, review, *, historical=False):
+    params = {"r":run_id, "v":canonical_review_name(review), "historical":historical}
+    rows = conn.execute(text(f"""WITH roster AS (
+        SELECT s.reg_no,s.project_type,s.panel_no,{_panel_sql('s.panel_no')} AS panel_id
+        FROM public.students s WHERE s.run_id=:r
+    ), known AS (
+        SELECT {_panel_sql('panel_no')} AS panel_id, MIN(panel_no) AS panel_no
+        FROM public.panels WHERE run_id=:r GROUP BY 1
+    ), locks AS (
+        SELECT DISTINCT {_panel_sql('panel_no')} AS panel_id
+        FROM public.panel_submissions WHERE run_id=:r AND {_review_sql('review_name')}=:v
+    ), saved AS (
+        SELECT DISTINCT ON(reg_no) reg_no,status,total_marks,remarks,panel_no,project_type
+        FROM public.panel_mark_details WHERE run_id=:r AND {_review_sql('review_name')}=:v
+        ORDER BY reg_no,updated_at DESC NULLS LAST,(review_name=:v) DESC,review_name
+    ), progress_roster AS (
+        SELECT r.reg_no,
+            CASE WHEN :historical AND m.reg_no IS NOT NULL
+                 THEN COALESCE(NULLIF(m.project_type,''),r.project_type)
+                 ELSE r.project_type END AS project_type,
+            CASE WHEN :historical AND m.reg_no IS NOT NULL
+                 THEN {_panel_sql('m.panel_no')} ELSE r.panel_id END AS panel_id,
+            CASE WHEN :historical AND m.reg_no IS NOT NULL
+                 THEN m.panel_no ELSE r.panel_no END AS panel_no,
+            (:historical AND m.reg_no IS NOT NULL) AS recorded_panel,
+            m.status,m.total_marks,m.remarks
+        FROM roster r LEFT JOIN saved m ON m.reg_no=r.reg_no
+            AND (:historical OR {_panel_sql('m.panel_no')}=r.panel_id)
+    )
+    SELECT r.reg_no,r.project_type,r.panel_id,
+        CASE WHEN r.recorded_panel THEN r.panel_no ELSE COALESCE(k.panel_no,r.panel_no) END AS panel_no,
+        (r.recorded_panel OR k.panel_id IS NOT NULL) AS known_panel,
+        l.panel_id IS NOT NULL AS submitted,r.status,r.total_marks,r.remarks
+    FROM progress_roster r LEFT JOIN known k ON k.panel_id=r.panel_id
+    LEFT JOIN locks l ON l.panel_id=r.panel_id
+    ORDER BY r.panel_id,r.reg_no"""), params).mappings().all()
+    criteria = conn.execute(text(f"""SELECT DISTINCT ON(project_type,criterion_id) project_type,max_marks
+        FROM public.panel_criteria WHERE run_id=:r AND {_review_sql('review_name')}=:v
+        ORDER BY project_type,criterion_id,(review_name=:v) DESC,review_name"""), params).mappings().all()
+    return _panel_progress_from_rows(rows, criteria)
+
+
+def _require_prior_reviews_complete(conn, run_id, review, *, strict_review=None):
+    # Historical submissions belong to the panel recorded with the marks.
+    # FAT may use a different panel allocation; do not retroactively apply it
+    # to a completed review. The currently advancing review uses today's roster.
+    for prior in REVIEW_NAMES[:REVIEW_NAMES.index(canonical_review_name(review))]:
+        progress = _panel_review_progress(conn, run_id, prior, historical=prior != strict_review)
+        if not progress["is_complete"]:
+            raise ValueError(f"{prior} is incomplete: {progress['completed_panels']}/{progress['total_panels']} "
+                             f"panels finalized; {progress['unassigned_students']} students without a valid panel. "
+                             f"Complete all entries and final submissions before {review}.")
+
+
+def _panel_rubrics_locked(conn, run_id, review):
+    return bool(conn.execute(text(f"""SELECT EXISTS (
+        SELECT 1 FROM public.panel_mark_details WHERE run_id=:r AND {_review_sql('review_name')}=:v
+    ) OR EXISTS (
+        SELECT 1 FROM public.panel_submissions WHERE run_id=:r AND {_review_sql('review_name')}=:v
+    )"""), {"r":run_id,"v":canonical_review_name(review)}).scalar_one())
+
+
+def read_review_controls():
+    """Live admin progress, including earlier review completion and rubric lock."""
+    _compat_ensure_schema()
+    with get_engine().begin() as conn:
+        _lock_roster(conn)
+        review,run_id,_,_ = _resolve_compat_context(conn)
+        progress = _panel_review_progress(conn,run_id,review)
+        missing = []
+        for prior in REVIEW_NAMES[:REVIEW_NAMES.index(review)]:
+            if not _panel_review_progress(conn,run_id,prior,historical=True)["is_complete"]:
+                missing.append(prior)
+        return {"review":review,"run_id":run_id,**progress,
+                "missing_prerequisites":missing,
+                "rubrics_locked":_panel_rubrics_locked(conn,run_id,review)}
+
+
 def _validate_final_submission(conn, run_id, review, identifier, *, is_guide):
     """Recheck the latest marks, remarks, type-specific rubric and roster."""
     import math
@@ -1129,6 +1284,12 @@ def replace_table_df(table_name: str, df: pd.DataFrame, review_name: str | None 
             rows.append(base)
 
         if table == "panel_criteria":
+            # The outer upload transaction already holds the exclusive roster
+            # lock, so no mark can be saved between the check and replacement.
+            _require_prior_reviews_complete(_conn,run_id,review)
+            if _panel_rubrics_locked(_conn,run_id,review):
+                raise ValueError(f"{review} rubrics are locked because panel marks or submissions exist. "
+                                 "Use the existing backed-up marks reset workflow only if those marks may be cleared.")
             delete_sql = f"DELETE FROM public.panel_criteria WHERE run_id=:r AND {_review_sql('review_name')}=:v"
             delete_params = {"r": run_id, "v": review}
             insert_sql = text("""INSERT INTO public.panel_criteria

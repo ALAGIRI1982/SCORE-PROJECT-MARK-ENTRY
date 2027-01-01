@@ -3271,23 +3271,60 @@ if tab_admin is not None:
                       # --- GLOBAL 4-MARK CONTROLS ---
     # Global evaluation settings: choose the active review and open/close guide entry.
                       st.markdown('<div class="section-card"><h3>🎛️ Global 4-Mark Evaluation Controls</h3></div>', unsafe_allow_html=True)
+                      controls = db.read_review_controls()
+                      if controls["review"] != active_review_global:
+                          st.rerun()
+                      current_rev = controls["review"]
+                      review_label = REVIEW_LABELS[current_rev]
+                      st.caption(f"Current evaluation run: {controls['run_id']} • {review_label}")
+                      progress_cols = st.columns(4)
+                      progress_cols[0].metric("Roster Students", controls["total_students"])
+                      progress_cols[1].metric("Valid Marks Saved", controls["valid_students"])
+                      progress_cols[2].metric("Assigned Panels", controls["total_panels"])
+                      progress_cols[3].metric("Completed Panels", controls["completed_panels"])
+                      if controls["unassigned_students"]:
+                          st.warning(f"{controls['unassigned_students']} students have no valid panel assignment.")
+                      if controls["is_complete"]:
+                          st.success(f"{review_label}: all assigned panels completed final submission.")
+                      else:
+                          st.info(f"{review_label} is incomplete. All assigned students need valid marks and all panels must finalize.")
+                          if controls["pending_panels"]:
+                              with st.expander("Pending Panels — marks and final submission", expanded=True):
+                                  st.dataframe(pd.DataFrame(controls["pending_panels"]), use_container_width=True, hide_index=True)
+                      if controls["missing_prerequisites"]:
+                          st.warning("Earlier reviews incomplete: " + ", ".join(controls["missing_prerequisites"]) +
+                                     ". Return to the earlier review and complete it before uploading another panel rubric.")
+                      panel_upload_allowed = not controls["rubrics_locked"] and not controls["missing_prerequisites"]
                       c_rev, c_guide = st.columns(2)
                       with c_rev:
-                          current_rev = active_review_global
                           selected_rev = st.selectbox(
                               "Active Panel Review (Applies to all Panels)",
                               options=REVIEW_OPTIONS,
                               format_func=lambda value: REVIEW_LABELS[value],
                               index=REVIEW_OPTIONS.index(current_rev) if current_rev in REVIEW_OPTIONS else 0,
                           )
-                          if st.button("Update Active Panel Review", type="primary", use_container_width=True):
-                              db.set_active_review(selected_rev, actor=admin_actor)
-                              if selected_rev != current_rev:
+                          current_index = REVIEW_OPTIONS.index(current_rev)
+                          selected_index = REVIEW_OPTIONS.index(selected_rev)
+                          advancing = selected_index > current_index
+                          blocked = advancing and (
+                              selected_index != current_index + 1
+                              or not controls["is_complete"]
+                              or bool(controls["missing_prerequisites"])
+                          )
+                          if blocked:
+                              st.warning("Complete all preceding panel submissions and advance one review at a time.")
+                          if st.button("Update Active Panel Review", type="primary",
+                                       use_container_width=True, disabled=blocked or selected_rev == current_rev):
+                              try:
+                                  db.set_active_review(selected_rev, actor=admin_actor)
+                              except ValueError as review_error:
+                                  st.error(str(review_error))
+                              else:
                                   st.session_state.pop("pending_upload_preview", None)
                                   st.session_state.pop("last_save_status", None)
-                              _clear_portal_read_cache()
-                              st.success(f"Switched portal to **{selected_rev}**!")
-                              st.rerun()
+                                  _clear_portal_read_cache()
+                                  st.success(f"Switched portal to **{selected_rev}**!")
+                                  st.rerun()
 
                       with c_guide:
                           g_enabled = _cached_is_guide_entry_enabled()
@@ -3319,7 +3356,13 @@ if tab_admin is not None:
                           st.dataframe(saved_panel_criteria, use_container_width=True, hide_index=True)
                           totals = saved_panel_criteria.groupby("Project_Type")["Max_Marks"].sum()
                           st.caption("Maximum marks: " + " | ".join(f"{ptype}: {total:g}" for ptype, total in totals.items()))
-                      st.caption("To update only panel rubrics, leave the schedule PDF empty. Existing panel allocations and marks are not changed.")
+                      if controls["rubrics_locked"]:
+                          st.warning(f"{review_label} panel rubrics are locked because panel marks or submissions exist. "
+                                     "Existing criteria cannot be replaced. Guide-only upload is still available.")
+                      elif controls["missing_prerequisites"]:
+                          st.warning("Panel rubric upload is blocked until all earlier reviews are complete. "
+                                     "Guide-only upload remains independent.")
+                      st.caption("To update only rubrics, leave the schedule PDF empty. Existing panel allocations and marks are not changed.")
                       u_col1, u_col2 = st.columns(2)
                       with u_col1:
                           pdf_file = st.file_uploader("1. Upload Panel Schedule PDF (Optional if only updating criteria)", type=["pdf"],
@@ -3332,10 +3375,10 @@ if tab_admin is not None:
                               key=f"evaluation_criteria_{active_review_global}",
                           )
                           update_guide_rubrics = st.checkbox(
-                              "Also update the common Guide rubrics",
-                              value=active_review_global == "Review-1",
-                              key=f"evaluation_update_guide_{active_review_global}",
-                              help="Leave unchecked to change only this review's panel rubrics and preserve existing Guide rubrics.",
+                              "Also update the common Guide rubrics" if panel_upload_allowed else "Update common Guide rubrics only",
+                              value=active_review_global == "Review-1" and panel_upload_allowed,
+                              key=f"evaluation_update_guide_{active_review_global}_{'panel' if panel_upload_allowed else 'guide_only'}",
+                              help="Guide rubrics remain independent. If panel rubrics are locked, only explicitly selected Guide criteria can be saved.",
                           )
 
                       act_col1, act_col2 = st.columns([2, 1])
@@ -3392,6 +3435,8 @@ if tab_admin is not None:
                               st.warning("Upload at least the Criteria Excel file (or both PDF and Excel).")
                           else:
                               try:
+                                  if crit_file is not None and not panel_upload_allowed and not update_guide_rubrics:
+                                      raise ValueError("Panel rubric upload is blocked. Enable Guide-only upload or remove the criteria file.")
                                   with st.spinner("Parsing uploaded files..."):
                                       panels_df_p, students_df_p = (
                                           parse_schedule_pdf(pdf_file.read()) if pdf_file is not None else (None, None)
@@ -3401,8 +3446,10 @@ if tab_admin is not None:
                                                               include_guide=update_guide_rubrics)
                                           if crit_file is not None else (None, None)
                                       )
+                                      if not panel_upload_allowed:
+                                          panel_criteria_p = None
                                       st.session_state["pending_upload_preview"] = {
-                                          "run_id": db._compat_run_id(active_review_global),
+                                          "run_id": controls["run_id"],
                                           "review_name": active_review_global,
                                           "created_at": datetime.now().isoformat(timespec="seconds"),
                                           "panels_df": panels_df_p,
@@ -3445,10 +3492,13 @@ if tab_admin is not None:
                               st.markdown("**Students Preview:**")
                               st.dataframe(display_erp_frame(preview_data["students_df"].head(20)), use_container_width=True, hide_index=True)
 
-                          mismatch = (preview_review != active_review_global)
+                          mismatch = (preview_review != active_review_global or preview_data.get("run_id") != controls["run_id"])
+                          rubric_upload_blocked = preview_data["panel_criteria_df"] is not None and not panel_upload_allowed
+                          if rubric_upload_blocked:
+                              st.warning("Panel rubric upload is now blocked. Discard or re-parse this preview.")
                           if mismatch:
                               st.warning(
-                                  f"Preview review ({preview_review}) does not match Active Panel Review ({active_review_global}). "
+                                  f"Preview review or run ({preview_review} / {preview_data.get('run_id')}) no longer matches the active review and run. "
                                   "Re-run Step 1 after updating Active Panel Review, or discard this preview."
                               )
                           sv1, sv2 = st.columns([2, 1])
@@ -3456,7 +3506,7 @@ if tab_admin is not None:
                               if st.button(
                                   "💾 Step 2: Confirm & Save to Supabase",
                                   type="primary", use_container_width=True,
-                                  disabled=mismatch,
+                                  disabled=mismatch or rubric_upload_blocked,
                                   key=f"confirm_save_preview_{active_review_global}",
                               ):
                                   try:
